@@ -76,7 +76,15 @@ public final class MotorPlayer: ObservableObject {
     private func laco(pid: String) async {
         do {
             estado = "pedindo o canal"
-            let play: RespostaPlay = try await getJSON(base.appendingPathComponent("play?pid=\(pid)"))
+            // query tem que ser query: appendingPathComponent escaparia o "?"
+            var partes = URLComponents(url: base.appendingPathComponent("play"),
+                                       resolvingAgainstBaseURL: false)
+            partes?.queryItems = [URLQueryItem(name: "pid", value: pid)]
+            guard let urlPlay = partes?.url else {
+                throw NSError(domain: "motor", code: 9,
+                              userInfo: [NSLocalizedDescriptionKey: "nao montou a url de /play"])
+            }
+            let play: RespostaPlay = try await getJSON(urlPlay)
             guard let caminhoManifesto = play.url_ck, let caminhoLic = play.lic else {
                 throw NSError(domain: "motor", code: 1,
                               userInfo: [NSLocalizedDescriptionKey: "bridge sem url_ck/lic"])
@@ -178,7 +186,7 @@ public final class MotorPlayer: ObservableObject {
         let (d, r) = try await URLSession.shared.data(for: pedido)
         if let h = r as? HTTPURLResponse, h.statusCode >= 400 {
             throw NSError(domain: "motor", code: h.statusCode,
-                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(h.statusCode) em \(url.path)"])
+                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(h.statusCode) em \(url.path)\(url.query.map { "?" + $0 } ?? "")"])
         }
         return d
     }
