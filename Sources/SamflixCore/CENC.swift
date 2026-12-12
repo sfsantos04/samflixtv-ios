@@ -179,7 +179,7 @@ public enum CENC {
     static func fluxo(_ chave: [UInt8], _ iv: [UInt8], tamanho: Int) -> [UInt8] {
         var k = chave
         if k.count != 16 { k = Array(k.prefix(16)) + [UInt8](repeating: 0, count: max(0, 16 - k.count)) }
-        AES128.ctr(Array(k.prefix(16)), iv: iv, dados: [UInt8](repeating: 0, count: max(0, tamanho)))
+        return AES128.ctr(Array(k.prefix(16)), iv: iv, dados: [UInt8](repeating: 0, count: max(0, tamanho)))
     }
 
     /// Decifra um segmento inteiro; devolve bytes em claro do mesmo tamanho.
