@@ -25,62 +25,62 @@ public final class FonteHLS: NSObject, AVAssetResourceLoaderDelegate {
         var largura: Int = 0        // banda para a playlist mestre
     }
 
-    private let fila = DispatchQueue(label: "samflix.fonte")
+    // A fila do delegate NAO pode ser a mesma usada com sync: o delegate roda
+    // nela e o sync esperaria por ela mesma (deadlock -> o iOS mata o app).
+    private let filaDelegate = DispatchQueue(label: "samflix.fonte.delegate")
+    private let trava = NSLock()
     private var video = Faixa()
     private var audio = Faixa()
     private var aoPedirPlaylist: (() -> Void)?
 
     public func quandoPedirPlaylist(_ acao: @escaping () -> Void) {
-        fila.sync { aoPedirPlaylist = acao }
+        trava.lock(); aoPedirPlaylist = acao; trava.unlock()
     }
 
     public func definirInicializacao(video v: Data, larguraVideo: Int, audio a: Data?, larguraAudio: Int) {
-        fila.async {
-            self.video.inicializacao = v
-            self.video.largura = larguraVideo
-            if let a = a {
-                self.audio.inicializacao = a
-                self.audio.largura = larguraAudio
-            }
+        trava.lock()
+        defer { trava.unlock() }
+        video.inicializacao = v
+        video.largura = larguraVideo
+        if let a = a {
+            audio.inicializacao = a
+            audio.largura = larguraAudio
         }
     }
 
     public func publicarVideo(_ t: Trecho) {
-        fila.async {
-            self.video.trechos[t.numero] = t
-            if !self.video.ordem.contains(t.numero) { self.video.ordem.append(t.numero) }
-            self.video.duracao = max(self.video.duracao, ceil(t.duracao))
-            while self.video.ordem.count > 24 {
-                let velho = self.video.ordem.removeFirst()
-                self.video.trechos.removeValue(forKey: velho)
-            }
+        trava.lock(); defer { trava.unlock() }
+        video.trechos[t.numero] = t
+        if !video.ordem.contains(t.numero) { video.ordem.append(t.numero) }
+        video.duracao = max(video.duracao, ceil(t.duracao))
+        while video.ordem.count > 24 {
+            let velho = video.ordem.removeFirst()
+            video.trechos.removeValue(forKey: velho)
         }
     }
 
     public func publicarAudio(_ t: Trecho) {
-        fila.async {
-            self.audio.trechos[t.numero] = t
-            if !self.audio.ordem.contains(t.numero) { self.audio.ordem.append(t.numero) }
-            self.audio.duracao = max(self.audio.duracao, ceil(t.duracao))
-            while self.audio.ordem.count > 24 {
-                let velho = self.audio.ordem.removeFirst()
-                self.audio.trechos.removeValue(forKey: velho)
-            }
+        trava.lock(); defer { trava.unlock() }
+        audio.trechos[t.numero] = t
+        if !audio.ordem.contains(t.numero) { audio.ordem.append(t.numero) }
+        audio.duracao = max(audio.duracao, ceil(t.duracao))
+        while audio.ordem.count > 24 {
+            let velho = audio.ordem.removeFirst()
+            audio.trechos.removeValue(forKey: velho)
         }
     }
 
     public func limpar() {
-        fila.async {
-            self.video = Faixa()
-            self.audio = Faixa()
-        }
+        trava.lock(); defer { trava.unlock() }
+        video = Faixa()
+        audio = Faixa()
     }
 
     public var urlAsset: URL { URL(string: "\(FonteHLS.esquema)://live/canal.m3u8")! }
 
     public func asset() -> AVURLAsset {
         let a = AVURLAsset(url: urlAsset)
-        a.resourceLoader.setDelegate(self, queue: fila)
+        a.resourceLoader.setDelegate(self, queue: filaDelegate)
         return a
     }
 
@@ -121,11 +121,10 @@ public final class FonteHLS: NSObject, AVAssetResourceLoaderDelegate {
         }
         let nome = url.lastPathComponent
 
-        let resposta: (Data, String)? = fila.sync {
+        trava.lock()
+        let resposta: (Data, String)? = {
             switch nome {
             case "canal.m3u8":
-                let acao = aoPedirPlaylist
-                acao?()
                 return (mestre(), "application/vnd.apple.mpegurl")
             case "video.m3u8":
                 return (playlist(video, initNome: "vinit.m4s", prefixo: "seg"), "application/vnd.apple.mpegurl")
@@ -146,7 +145,8 @@ public final class FonteHLS: NSObject, AVAssetResourceLoaderDelegate {
                 }
                 return nil
             }
-        }
+        }()
+        trava.unlock()
 
         guard let (dados, tipo) = resposta else {
             pedido.finishLoading(with: NSError(domain: "fonte", code: 2,

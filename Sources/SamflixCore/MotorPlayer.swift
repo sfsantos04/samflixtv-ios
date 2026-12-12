@@ -47,6 +47,7 @@ public final class MotorPlayer: ObservableObject {
     private var ultimoVideo = -1
     private var ultimoAudio = -1
     private var chave: Data?
+    private var observers = Set<AnyCancellable>()
 
     public init(bridge: URL) {
         self.base = bridge
@@ -78,6 +79,7 @@ public final class MotorPlayer: ObservableObject {
         ultimoAudio = -1
         chave = nil
         erro = nil
+        observers.removeAll()
     }
 
     // MARK: - laco principal
@@ -169,7 +171,25 @@ public final class MotorPlayer: ObservableObject {
                                    audio: dA, larguraAudio: repAudio?.bandwidth ?? 0)
         let asset = fonte.asset()
         urlLocal = asset.url
-        player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        let item = AVPlayerItem(asset: asset)
+        // se o AVPlayer recusar a montagem, o motivo aparece na tela
+        item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] st in
+                guard let self = self, st == .failed else { return }
+                self.erro = item.error?.localizedDescription ?? "o player recusou a montagem"
+                self.estado = "erro"
+            }
+            .store(in: &observers)
+        NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] nota in
+                let e = nota.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                self?.erro = e?.localizedDescription ?? "a reproducao falhou"
+                self?.estado = "erro"
+            }
+            .store(in: &observers)
+        player.replaceCurrentItem(with: item)
         player.play()
     }
 
