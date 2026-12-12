@@ -76,11 +76,16 @@ public final class MotorPlayer: ObservableObject {
         base = url
     }
 
+    /// Chamado pelo `.task` da tela: o SwiftUI agenda e cancela por nos.
+    public func tocar(_ pid: String) async {
+        anota("tocar(\(pid))")
+        fechar("tocar")
+        await laco(pid: pid)
+    }
+
     public func abrir(pid: String) {
         anota("abrir(\(pid))")
-        fechar("abrir")
-        tarefa = Task { @MainActor in await self.laco(pid: pid) }
-        anota("tarefa criada")
+        tarefa = Task { @MainActor in await self.tocar(pid) }
     }
 
     public func fechar(_ motivo: String = "sem motivo") {

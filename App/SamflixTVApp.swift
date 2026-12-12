@@ -174,6 +174,8 @@ struct TelaPlayer: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             VideoSuperficie(player: sessao.motor.player).ignoresSafeArea()
+                .task(id: canal.pid) { await sessao.motor.tocar(canal.pid) }
+                .onDisappear { sessao.motor.fechar("saiu da tela") }
             VStack(alignment: .leading, spacing: 4) {
                 Text(canal.nome).font(.system(size: 15, weight: .semibold))
                 Text(sessao.motor.estado + "  ·  " + sessao.motor.qualidade +
