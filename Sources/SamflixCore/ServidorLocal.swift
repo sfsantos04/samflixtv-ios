@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import Network
 
@@ -128,3 +129,4 @@ public final class ServidorLocal {
         return (Data(), "application/octet-stream")
     }
 }
+#endif

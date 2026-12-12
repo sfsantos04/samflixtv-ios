@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 import Foundation
 import AVFoundation
 import Combine
@@ -193,3 +194,4 @@ public extension Data {
         self.init(base64Encoded: t)
     }
 }
+#endif
