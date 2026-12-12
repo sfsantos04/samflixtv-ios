@@ -65,72 +65,49 @@ jobs:
 
   ipa:
     name: IPA sem assinatura
-    needs: testar
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ipa]')
-    runs-on: macos-14
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          sw_vers
       - name: xcodegen
         run: brew install xcodegen && xcodegen generate
-      - name: arquiva sem assinatura
+      - name: compila sem assinatura
         run: |
+          set -o pipefail
           xcodebuild -project SamflixTV.xcodeproj -scheme SamflixTV \
-            -destination 'generic/platform=iOS' -configuration Release \
-            -archivePath build/app.xcarchive archive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee build.log | tail -60
       - name: empacota o ipa
         run: |
-          mkdir -p build/Payload
-          cp -R build/app.xcarchive/Products/Applications/SamflixTV.app build/Payload/
-          cd build && zip -qry SamflixTV.ipa Payload
-          ls -la SamflixTV.ipa
-      - name: publica no release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ipa-${{ github.run_number }}
-          name: SamflixTV IPA ${{ github.run_number }}
-          files: build/SamflixTV.ipa
-          body: |
-            IPA sem assinatura, gerado do commit ${{ github.sha }}.
-            Instale com Sideloadly ou AltStore usando o seu Apple ID.
-
-  build:
-    name: build do app
-    needs: testar
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-14
-    steps:
-      - uses: actions/checkout@v4
-      - name: xcodegen
-        run: brew install xcodegen && xcodegen generate
-      - name: simular build iOS
-        run: |
-          xcodebuild -project SamflixTV.xcodeproj -scheme SamflixTV \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug build CODE_SIGNING_ALLOWED=NO
-      - name: arquivar para TestFlight
-        if: github.ref == 'refs/heads/main'
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/SamflixTV.app out/Payload/
+          cd out && zip -qry ../SamflixTV-unsigned.ipa Payload && cd ..
+          ls -lh SamflixTV-unsigned.ipa
+          shasum -a 256 SamflixTV-unsigned.ipa | tee SamflixTV-unsigned.ipa.sha256
+      - name: publica o ipa
         env:
-          KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
-          ISSUER: ${{ secrets.APP_STORE_ISSUER_ID }}
-          KEY: ${{ secrets.APP_STORE_KEY }}
-          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$KEY_ID" ]; then
-            echo "sem APP_STORE_KEY_ID: build validado, envio ignorado"
-            exit 0
-          fi
-          mkdir -p ~/chaves
-          echo "$KEY" | base64 -d > ~/chaves/AuthKey.p8
-          xcodebuild -project SamflixTV.xcodeproj -scheme SamflixTV \
-            -destination 'generic/platform=iOS' -configuration Release \
-            -archivePath build/SamflixTV.xcarchive archive \
-            DEVELOPMENT_TEAM=$TEAM CODE_SIGN_STYLE=Automatic
-          xcodebuild -exportArchive -archivePath build/SamflixTV.xcarchive \
-            -exportPath build/saida -exportOptionsPlist Export.plist \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath ~/chaves/AuthKey.p8 \
-            -authenticationKeyID "$KEY_ID" \
-            -authenticationKeyIssuerID "$ISSUER"
-          xcrun altool --upload-app -f build/saida/SamflixTV.ipa -t ios \
-            --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
+          gh release create "ipa-${{ github.run_number }}" \
+            SamflixTV-unsigned.ipa SamflixTV-unsigned.ipa.sha256 \
+            --title "SamflixTV ${{ github.run_number }}" \
+            --notes "IPA sem assinatura. Instale com Sideloadly, AltStore ou SideStore usando o seu Apple ID."
+      - name: relata a falha numa issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo '```'
+            tail -c 40000 build.log 2>/dev/null || echo "sem build.log"
+            echo '```'
+          } > corpo.md
+          gh issue create --title "CI: o app nao compilou" --body-file corpo.md || true
