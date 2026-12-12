@@ -110,6 +110,7 @@ public struct MPD {
         var initAtual: String?
         var escalaAtual = 10_000_000
         var timelineAtual: [Segmento] = []
+        var proximoT = 0
 
         // varredura com estado: cada AdaptationSet tem template e timeline proprios
         for t in lista {
@@ -124,6 +125,7 @@ public struct MPD {
                 initAtual = nil
                 escalaAtual = 10_000_000
                 timelineAtual = []
+                proximoT = 0
             case "SegmentTemplate":
                 mediaAtual = t.atributos["media"] ?? ""
                 initAtual = t.atributos["initialization"]
@@ -131,14 +133,15 @@ public struct MPD {
             case "S":
                 // r = repeticao: o CDN declara um <S> com r="19" e isso vale por
                 // 20 segmentos. Ignorar o r deixava a timeline com 1 item so.
-                let ini = Int(t.atributos["t"] ?? "0") ?? 0
+                // t ausente = continua do segmento anterior (o CDN usa isso no audio)
                 let dur = Double(t.atributos["d"] ?? "0") ?? 0
                 let repet = min(Int(t.atributos["r"] ?? "0") ?? 0, 300)
-                var quando = ini
+                var quando = t.atributos["t"].flatMap { Int($0) } ?? proximoT
                 for _ in 0...max(0, repet) {
                     timelineAtual.append(Segmento(t: quando, d: dur / Double(escalaAtual)))
                     quando += Int(dur)
                 }
+                proximoT = quando
             case "Representation":
                 reps.append(Representacao(id: t.atributos["id"] ?? "",
                                           bandwidth: Int(t.atributos["bandwidth"] ?? "0") ?? 0,

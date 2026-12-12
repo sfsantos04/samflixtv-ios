@@ -184,7 +184,7 @@ struct TelaPlayer: View {
                 if let e = sessao.motor.erro {
                     Text(e).font(.system(size: 12)).foregroundColor(.orange)
                 }
-                ForEach(Array(sessao.motor.trilha.enumerated()), id: \.offset) { _, linha in
+                ForEach(Array(sessao.motor.trilha.suffix(9).enumerated()), id: \.offset) { _, linha in
                     Text(linha).font(.system(size: 9)).foregroundColor(.white.opacity(0.45))
                 }
             }
@@ -198,6 +198,7 @@ struct TelaPlayer: View {
                 HStack {
                     Button("voltar") { sessao.motor.fechar("voltar"); sessao.atual = nil }
                         .buttonStyle(.bordered)
+                        .zIndex(10)
                     Spacer()
                 }.padding(24)
             }
