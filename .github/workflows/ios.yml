@@ -13,7 +13,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: swift test
-        run: swift test
+        run: |
+          set +e
+          swift build 2>&1 | tee /tmp/build.log
+          st=${PIPESTATUS[0]}
+          if [ "$st" -ne 0 ]; then
+            grep -E "error:" /tmp/build.log | head -12 | while IFS= read -r l; do
+              echo "::error::$l"
+            done
+            tail -25 /tmp/build.log | while IFS= read -r l; do
+              echo "::error::log $l"
+            done
+            exit 1
+          fi
+          swift test 2>&1 | tee /tmp/test.log
+          st=${PIPESTATUS[0]}
+          if [ "$st" -ne 0 ]; then
+            grep -E "error|XCTAssert|failed" /tmp/test.log | head -12 | while IFS= read -r l; do
+              echo "::error::$l"
+            done
+            exit 1
+          fi
 
   build:
     name: build do app
