@@ -142,11 +142,14 @@ public enum CENC {
                     let n = Int(MP4.u32(seg, c.inicio + 4))
                     var p = c.inicio + 8
                     for _ in 0..<n {
+                        guard p + 16 <= seg.count else { break }
                         ivs.append(Array(seg[p..<(p + 16)])); p += 16
                         if flags & 0x02 != 0 {
+                            guard p + 2 <= seg.count else { break }
                             let q = Int(MP4.u16(seg, p)); p += 2
                             var lista: [(Int, Int)] = []
                             for _ in 0..<q {
+                                guard p + 6 <= seg.count else { break }
                                 let claro = Int(MP4.u16(seg, p))
                                 let prot = Int(MP4.u32(seg, p + 2))
                                 p += 6
@@ -174,7 +177,9 @@ public enum CENC {
 
     /// Fluxo de chave (keystream) do AES-CTR para uma amostra inteira.
     static func fluxo(_ chave: [UInt8], _ iv: [UInt8], tamanho: Int) -> [UInt8] {
-        AES128.ctr(chave, iv: iv, dados: [UInt8](repeating: 0, count: tamanho))
+        var k = chave
+        if k.count != 16 { k = Array(k.prefix(16)) + [UInt8](repeating: 0, count: max(0, 16 - k.count)) }
+        AES128.ctr(Array(k.prefix(16)), iv: iv, dados: [UInt8](repeating: 0, count: max(0, tamanho)))
     }
 
     /// Decifra um segmento inteiro; devolve bytes em claro do mesmo tamanho.
