@@ -46,6 +46,12 @@ public final class MotorPlayer: ObservableObject {
         player.automaticallyWaitsToMinimizeStalling = true
     }
 
+    /// Troca o endereco do bridge sem reiniciar o app.
+    public func trocarBridge(_ url: URL) {
+        fechar()
+        base = url
+    }
+
     public func abrir(pid: String) {
         fechar()
         self.pid = pid

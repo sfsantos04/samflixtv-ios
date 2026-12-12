@@ -24,17 +24,24 @@ final class Sessao: ObservableObject {
     @Published var erro: String?
     @Published var atual: Canal?
 
-    /// Endereco do container Samflix na rede. Ajuste no ajuste do app.
-    @AppStorage("bridge") var bridgeTexto: String = "http://192.168.1.43:8803"
+    /// Endereco do container Samflix na rede. Editavel na tela inicial.
+    @Published var bridgeTexto: String {
+        didSet {
+            UserDefaults.standard.set(bridgeTexto, forKey: "bridge")
+            if let u = URL(string: bridgeTexto) { motor.trocarBridge(u) }
+        }
+    }
 
     let motor: MotorPlayer
 
     init() {
-        let url = URL(string: "http://192.168.1.43:8803")!
+        let texto = UserDefaults.standard.string(forKey: "bridge") ?? "http://192.168.1.0:8803"
+        bridgeTexto = texto
+        let url = URL(string: texto) ?? URL(string: "http://192.168.1.0:8803")!
         motor = MotorPlayer(bridge: url)
     }
 
-    var bridge: URL { URL(string: bridgeTexto) ?? URL(string: "http://192.168.1.43:8803")! }
+    var bridge: URL { URL(string: bridgeTexto) ?? URL(string: "http://192.168.1.0:8803")! }
 
     func carregar() async {
         carregando = true
@@ -86,7 +93,14 @@ struct Conteudo: View {
 
 struct Grade: View {
     @EnvironmentObject var sessao: Sessao
+    @State private var servidor = ""
     private let colunas = [GridItem(.adaptive(minimum: 150), spacing: 18)]
+
+    private func conectar() {
+        let t = servidor.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { sessao.bridgeTexto = t }
+        Task { await sessao.carregar() }
+    }
 
     var body: some View {
         ScrollView {
@@ -97,6 +111,18 @@ struct Grade: View {
                 if sessao.carregando { ProgressView().tint(.white) }
             }
             .padding(.horizontal, 28).padding(.top, 18)
+
+            HStack(spacing: 10) {
+                Text("servidor").font(.system(size: 12)).foregroundColor(.white.opacity(0.5))
+                TextField("http://192.168.1.43:8803", text: $servidor)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 320)
+                    .onSubmit { conectar() }
+                Button("conectar") { conectar() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(red: 1, green: 0.18, blue: 0.33))
+            }
+            .padding(.horizontal, 28).padding(.top, 6)
 
             if let e = sessao.erro {
                 Text("sem conexao com o servidor: \(e)")
