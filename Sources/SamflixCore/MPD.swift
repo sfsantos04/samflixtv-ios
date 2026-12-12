@@ -34,20 +34,20 @@ public struct MPD {
         let raiz = doc.rootElement()
         let tipo = raiz?.attribute(forName: "type")?.stringValue ?? "dynamic"
 
-        let base = doc.nodes(forXPath: "//*[local-name()='BaseURL']").first?.stringValue
-        let tmpl = doc.nodes(forXPath: "//*[local-name()='SegmentTemplate']").first as? XMLElement
+        let base = try doc.nodes(forXPath: "//*[local-name()='BaseURL']").first?.stringValue
+        let tmpl = try doc.nodes(forXPath: "//*[local-name()='SegmentTemplate']").first as? XMLElement
         let media = tmpl?.attribute(forName: "media")?.stringValue
         let escala = Int(tmpl?.attribute(forName: "timescale")?.stringValue ?? "10000000") ?? 10_000_000
 
         var segs: [(Int, Double)] = []
-        for n in doc.nodes(forXPath: "//*[local-name()='S']") as? [XMLElement] ?? [] {
+        for n in try doc.nodes(forXPath: "//*[local-name()='S']") as? [XMLElement] ?? [] {
             let t = Int(n.attribute(forName: "t")?.stringValue ?? "0") ?? 0
             let d = Double(n.attribute(forName: "d")?.stringValue ?? "0") ?? 0
             segs.append((t: t, d: d / Double(escala)))
         }
 
         var reps: [Representacao] = []
-        for r in doc.nodes(forXPath: "//*[local-name()='Representation']") as? [XMLElement] ?? [] {
+        for r in try doc.nodes(forXPath: "//*[local-name()='Representation']") as? [XMLElement] ?? [] {
             let id = r.attribute(forName: "id")?.stringValue ?? ""
             let bw = Int(r.attribute(forName: "bandwidth")?.stringValue ?? "0") ?? 0
             let w = Int(r.attribute(forName: "width")?.stringValue ?? "")
