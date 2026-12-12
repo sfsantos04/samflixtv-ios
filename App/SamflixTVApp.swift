@@ -1,0 +1,189 @@
+import SwiftUI
+import AVKit
+import SamflixCore
+
+@main
+struct SamflixTVApp: App {
+    @StateObject private var sessao = Sessao()
+
+    var body: some Scene {
+        WindowGroup {
+            Conteudo()
+                .environmentObject(sessao)
+                .preferredColorScheme(.dark)
+                .statusBarHidden()
+        }
+    }
+}
+
+/// Estado da aplicacao: servidor, lista de canais e motor de video.
+@MainActor
+final class Sessao: ObservableObject {
+    @Published var canais: [Canal] = []
+    @Published var carregando = false
+    @Published var erro: String?
+    @Published var atual: Canal?
+
+    /// Endereco do container Samflix na rede. Ajuste no ajuste do app.
+    @AppStorage("bridge") var bridgeTexto: String = "http://192.168.1.43:8803"
+
+    let motor: MotorPlayer
+
+    init() {
+        let url = URL(string: "http://192.168.1.43:8803")!
+        motor = MotorPlayer(bridge: url)
+    }
+
+    var bridge: URL { URL(string: bridgeTexto) ?? URL(string: "http://192.168.1.43:8803")! }
+
+    func carregar() async {
+        carregando = true
+        defer { carregando = false }
+        do {
+            let url = bridge.appendingPathComponent("api/channels")
+            let (d, r) = try await URLSession.shared.data(from: url)
+            guard let h = r as? HTTPURLResponse, h.statusCode == 200 else {
+                throw NSError(domain: "app", code: 1, userInfo: [NSLocalizedDescriptionKey: "servidor respondeu \((r as? HTTPURLResponse)?.statusCode ?? 0)"])
+            }
+            struct Resposta: Decodable { let canais: [Canal] }
+            canais = try JSONDecoder().decode(Resposta.self, from: d).canais
+        } catch {
+            erro = error.localizedDescription
+        }
+    }
+
+    func abrir(_ c: Canal) {
+        atual = c
+        motor.abrir(pid: c.pid)
+    }
+}
+
+struct Canal: Identifiable, Decodable, Hashable {
+    let n: String
+    let pid: String
+    let nome: String
+    let logo: String?
+    var id: String { pid }
+
+    enum CodingKeys: String, CodingKey { case n, pid, nome, logo }
+}
+
+struct Conteudo: View {
+    @EnvironmentObject var sessao: Sessao
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.04, green: 0.06, blue: 0.09).ignoresSafeArea()
+            if let canal = sessao.atual {
+                TelaPlayer(canal: canal)
+            } else {
+                Grade()
+            }
+        }
+        .task { if sessao.canais.isEmpty { await sessao.carregar() } }
+    }
+}
+
+struct Grade: View {
+    @EnvironmentObject var sessao: Sessao
+    private let colunas = [GridItem(.adaptive(minimum: 150), spacing: 18)]
+
+    var body: some View {
+        ScrollView {
+            HStack(spacing: 14) {
+                Text("SAMFLIX").font(.system(size: 26, weight: .heavy)).foregroundColor(.white)
+                Text("TV").font(.system(size: 26, weight: .heavy)).foregroundColor(Color(red: 1, green: 0.18, blue: 0.33))
+                Spacer()
+                if sessao.carregando { ProgressView().tint(.white) }
+            }
+            .padding(.horizontal, 28).padding(.top, 18)
+
+            if let e = sessao.erro {
+                Text("sem conexao com o servidor: \(e)")
+                    .font(.system(size: 15)).foregroundColor(.orange)
+                    .padding(.top, 8)
+            }
+
+            LazyVGrid(columns: colunas, spacing: 18) {
+                ForEach(sessao.canais) { c in
+                    Button { sessao.abrir(c) } label: { Cartao(canal: c) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(28)
+        }
+    }
+}
+
+struct Cartao: View {
+    let canal: Canal
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.10, green: 0.14, blue: 0.20))
+                if let l = canal.logo, let u = URL(string: l) {
+                    AsyncImage(url: u) { img in
+                        img.resizable().scaledToFit().padding(10)
+                    } placeholder: { Color.clear }
+                }
+                Text(canal.n).font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.55))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(7)
+            }
+            .frame(height: 96)
+            Text(canal.nome).font(.system(size: 13)).foregroundColor(.white.opacity(0.75))
+                .lineLimit(1)
+        }
+    }
+}
+
+struct TelaPlayer: View {
+    @EnvironmentObject var sessao: Sessao
+    let canal: Canal
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            VideoSuperficie(player: sessao.motor.player).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 4) {
+                Text(canal.nome).font(.system(size: 15, weight: .semibold))
+                Text(sessao.motor.estado + "  ·  " + sessao.motor.qualidade)
+                    .font(.system(size: 12)).foregroundColor(.white.opacity(0.7))
+                if let e = sessao.motor.erro {
+                    Text(e).font(.system(size: 12)).foregroundColor(.orange)
+                }
+            }
+            .padding(18)
+            .background(.black.opacity(0.35))
+            .cornerRadius(10)
+            .padding(24)
+
+            VStack {
+                Spacer()
+                HStack {
+                    Button("voltar") { sessao.motor.fechar(); sessao.atual = nil }
+                        .buttonStyle(.bordered)
+                    Spacer()
+                }.padding(24)
+            }
+        }
+    }
+}
+
+/// AVPlayerLayer em SwiftUI, sem os controles padrao.
+struct VideoSuperficie: UIViewRepresentable {
+    let player: AVPlayer
+    func makeUIView(context: Context) -> Superficie { let v = Superficie(); v.camada.player = player; return v }
+    func updateUIView(_ ui: Superficie, context: Context) { ui.camada.player = player }
+
+    final class Superficie: UIView {
+        override static var layerClass: AnyClass { AVPlayerLayer.self }
+        var camada: AVPlayerLayer { layer as! AVPlayerLayer }
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            camada.videoGravity = .resizeAspect
+            backgroundColor = .black
+        }
+        required init?(coder: NSCoder) { fatalError() }
+    }
+}

@@ -1,0 +1,54 @@
+name: SamflixTV
+options:
+  bundleIdPrefix: br.com.samflix
+  deploymentTarget:
+    iOS: "16.0"
+    tvOS: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  SamflixCore:
+    path: .
+
+targets:
+  SamflixTV:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: SamflixCore
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: SamflixTV
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationLandscapeLeft
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: O app fala com o servidor Samflix da sua rede.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: br.com.samflix.tv
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+  SamflixTV tvOS:
+    type: application
+    platform: tvOS
+    sources:
+      - path: App
+    dependencies:
+      - package: SamflixCore
+    info:
+      path: App/Info-tvOS.plist
+      properties:
+        CFBundleDisplayName: SamflixTV
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: br.com.samflix.tv.tvos
+        SWIFT_VERSION: "5.9"

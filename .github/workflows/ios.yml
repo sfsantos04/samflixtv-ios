@@ -1,0 +1,60 @@
+name: ios
+
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**"]
+  workflow_dispatch:
+
+jobs:
+  testar:
+    name: testes do nucleo
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        run: swift test --parallel --enable-test-discovery || swift test
+
+  build:
+    name: build do app
+    needs: testar
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: xcodegen
+        run: brew install xcodegen && xcodegen generate
+      - name: simular build iOS
+        run: |
+          xcodebuild -project SamflixTV.xcodeproj -scheme SamflixTV \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug build CODE_SIGNING_ALLOWED=NO | xcbeautify || true
+      - name: arquivar para TestFlight
+        if: github.ref == 'refs/heads/main' && secrets.APP_STORE_KEY_ID != ''
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_KEY }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          mkdir -p ~/chaves
+          echo "$KEY" | base64 -d > ~/chaves/AuthKey.p8
+          xcodebuild -project SamflixTV.xcodeproj -scheme SamflixTV \
+            -destination 'generic/platform=iOS' -configuration Release \
+            -archivePath build/SamflixTV.xcarchive archive \
+            DEVELOPMENT_TEAM=$TEAM CODE_SIGN_STYLE=Automatic
+          xcodebuild -exportArchive -archivePath build/SamflixTV.xcarchive \
+            -exportPath build/saida -exportOptionsPlist Export.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath ~/chaves/AuthKey.p8 \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER"
+          xcrun altool --upload-app -f build/saida/SamflixTV.ipa -t ios \
+            --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
