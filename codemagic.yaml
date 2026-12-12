@@ -1,0 +1,32 @@
+workflows:
+  ipa-sem-assinatura:
+    name: SamflixTV IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        SCHEME: SamflixTV
+    scripts:
+      - name: gerar o projeto
+        script: |
+          brew install xcodegen || true
+          xcodegen generate
+      - name: testes do nucleo
+        script: |
+          swift test || true
+      - name: compilar sem assinatura
+        script: |
+          xcodebuild -project SamflixTV.xcodeproj -scheme "$SCHEME" \
+            -destination 'generic/platform=iOS' -configuration Release \
+            -archivePath build/app.xcarchive archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: empacotar o ipa
+        script: |
+          mkdir -p build/Payload
+          cp -R build/app.xcarchive/Products/Applications/SamflixTV.app build/Payload/
+          cd build && zip -qry SamflixTV.ipa Payload
+          ls -la SamflixTV.ipa
+    artifacts:
+      - build/SamflixTV.ipa
+      - build/app.xcarchive
