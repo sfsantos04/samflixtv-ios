@@ -53,6 +53,10 @@ final class Sessao: ObservableObject {
             }
             struct Resposta: Decodable { let canais: [Canal] }
             canais = try JSONDecoder().decode(Resposta.self, from: d).canais
+        } catch let DecodingError.keyNotFound(chave, ctx) {
+            erro = "campo \(chave.stringValue) ausente em \(ctx.codingPath.map { $0.stringValue }.joined(separator: "."))"
+        } catch let DecodingError.typeMismatch(_, ctx) {
+            erro = "tipo errado em \(ctx.codingPath.map { $0.stringValue }.joined(separator: "."))"
         } catch {
             erro = error.localizedDescription
         }
@@ -65,7 +69,7 @@ final class Sessao: ObservableObject {
 }
 
 struct Canal: Identifiable, Decodable, Hashable {
-    let n: String
+    let n: Int
     let pid: String
     let nome: String
     let logo: String?
@@ -151,7 +155,7 @@ struct Cartao: View {
                         img.resizable().scaledToFit().padding(10)
                     } placeholder: { Color.clear }
                 }
-                Text(canal.n).font(.system(size: 13, weight: .semibold))
+                Text("\(canal.n)").font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white.opacity(0.55))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(7)
