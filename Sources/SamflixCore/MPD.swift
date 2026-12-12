@@ -44,7 +44,7 @@ public struct MPD {
         let tipo = attr(raiz, "type") ?? "dynamic"
 
         let base = try doc.nodes(forXPath: "//*[local-name()='BaseURL']").first?.stringValue
-        let tmpl = (doc.nodes(forXPath: "//*[local-name()='SegmentTemplate']").first as? XMLElement)
+        let tmpl = (try doc.nodes(forXPath: "//*[local-name()='SegmentTemplate']").first as? XMLElement)
         let media = attr(tmpl, "media")
         let escala = Int(attr(tmpl, "timescale") ?? "10000000") ?? 10_000_000
 
