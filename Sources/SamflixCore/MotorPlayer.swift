@@ -7,7 +7,7 @@ import Combine
 ///
 /// Fluxo: bridge entrega manifesto + chave -> o manifesto aponta para o CDN ->
 /// cada fragmento e baixado do CDN, decifrado aqui (CENC/ClearKey) e publicado
-/// num servidor local -> o AVPlayer toca de 127.0.0.1, sem nada cifrado sair do app.
+/// num AVAssetResourceLoader -> o AVPlayer recebe os trechos em memoria, sem porta.
 @MainActor
 public final class MotorPlayer: ObservableObject {
 
