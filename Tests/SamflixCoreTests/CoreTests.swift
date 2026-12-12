@@ -32,16 +32,22 @@ final class MPDTests: XCTestCase {
         """.data(using: .utf8)!
 
         let m = try MPD.parse(xml)
+        print("DIAG tipo=\(m.tipo) tsbd=\(String(describing: m.janelaAtras)) segs=\(m.segmentos.count) reps=\(m.representacoes.count) base=\(String(describing: m.baseURL?.absoluteString))")
         XCTAssertEqual(m.tipo, "dynamic")
-        XCTAssertEqual(m.janelaAtras!, 120.12, accuracy: 0.01)
+        if let t = m.janelaAtras { XCTAssertEqual(t, 120.12, accuracy: 0.01) }
+        else { XCTFail("sem timeShiftBufferDepth; xml tem \(xml.count) bytes") }
         XCTAssertEqual(m.segmentos.count, 2)
-        XCTAssertEqual(m.segmentos[0].d, 6.0016, accuracy: 0.0001)
+        if let primeiro = m.segmentos.first { XCTAssertEqual(primeiro.d, 6.0016, accuracy: 0.0001) }
         XCTAssertEqual(m.videos.count, 2)
         XCTAssertEqual(m.melhorVideo?.altura, 1080)
 
-        let u = m.urlFragmento(m.melhorVideo!, t: 17970778540762140)
-        XCTAssertEqual(u?.absoluteString,
-                       "http://b45025.6.cdn.telefonica.com/45025/_-_tok_-_/index.mpd/QualityLevels(4194304)/Fragments(video=17970778540762140)")
+        if let melhor = m.melhorVideo, let u = m.urlFragmento(melhor, t: 17970778540762140) {
+            print("DIAG url=\(u.absoluteString)")
+            XCTAssertEqual(u.absoluteString,
+                           "http://b45025.6.cdn.telefonica.com/45025/_-_tok_-_/index.mpd/QualityLevels(4194304)/Fragments(video=17970778540762140)")
+        } else {
+            XCTFail("nao montou a url do fragmento")
+        }
     }
 }
 
@@ -62,8 +68,17 @@ final class CENCTests: XCTestCase {
         let seg = segmentoFalso(payload: cifrado, iv: iv, subs: subs, tamanho: claro.count)
 
         let saida = try CENC.decifra(initSegment: initSeg, segmento: seg, chave: chave)
-        let recorte = saida[(saida.count - claro.count)...]
-        XCTAssertEqual(Data(recorte), claro, "a decifra tem que devolver o claro byte a byte")
+        let recorte = Data(saida[(saida.count - claro.count)...])
+        if recorte != claro {
+            let a = [UInt8](claro), b = [UInt8](recorte)
+            var primeiro = -1
+            for i in 0..<min(a.count, b.count) where a[i] != b[i] { primeiro = i; break }
+            print("DIAG iguais=\(a.count) recorte=\(b.count) primeiro_diferente=\(primeiro)")
+            if primeiro >= 0 {
+                print("DIAG claro[\(primeiro)]=\(a[primeiro]) decifrado=\(b[primeiro])")
+            }
+        }
+        XCTAssertEqual(recorte, claro, "a decifra tem que devolver o claro byte a byte")
     }
 
     // MARK: - fabricas de teste
