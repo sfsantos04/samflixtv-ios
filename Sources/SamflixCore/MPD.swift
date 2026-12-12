@@ -3,6 +3,15 @@ import Foundation
 import FoundationXML
 #endif
 
+
+/// Le um atributo sem depender de attribute(forName:), que no Linux (FoundationXML)
+/// devolve nil em alguns builds. Percorre a lista de atributos.
+func attr(_ el: XMLElement?, _ nome: String) -> String? {
+    guard let el = el, let lista = el.attributes else { return nil }
+    for a in lista where a.name == nome { return a.stringValue }
+    return nil
+}
+
 /// Manifesto DASH do CDN, no subconjunto que a operadora entrega:
 /// SegmentTemplate com $Time$, janela dinamica, uma Representacao por qualidade.
 public struct MPD {
@@ -32,39 +41,39 @@ public struct MPD {
     public static func parse(_ xml: Data) throws -> MPD {
         let doc = try XMLDocument(data: xml, options: [])
         let raiz = doc.rootElement()
-        let tipo = raiz?.attribute(forName: "type")?.stringValue ?? "dynamic"
+        let tipo = attr(raiz, "type") ?? "dynamic"
 
         let base = try doc.nodes(forXPath: "//*[local-name()='BaseURL']").first?.stringValue
-        let tmpl = try doc.nodes(forXPath: "//*[local-name()='SegmentTemplate']").first as? XMLElement
-        let media = tmpl?.attribute(forName: "media")?.stringValue
-        let escala = Int(tmpl?.attribute(forName: "timescale")?.stringValue ?? "10000000") ?? 10_000_000
+        let tmpl = (doc.nodes(forXPath: "//*[local-name()='SegmentTemplate']").first as? XMLElement)
+        let media = attr(tmpl, "media")
+        let escala = Int(attr(tmpl, "timescale") ?? "10000000") ?? 10_000_000
 
         var segs: [(Int, Double)] = []
         for n in try doc.nodes(forXPath: "//*[local-name()='S']") as? [XMLElement] ?? [] {
-            let t = Int(n.attribute(forName: "t")?.stringValue ?? "0") ?? 0
-            let d = Double(n.attribute(forName: "d")?.stringValue ?? "0") ?? 0
+            let t = Int(attr(n, "t") ?? "0") ?? 0
+            let d = Double(attr(n, "d") ?? "0") ?? 0
             segs.append((t: t, d: d / Double(escala)))
         }
 
         var reps: [Representacao] = []
         for r in try doc.nodes(forXPath: "//*[local-name()='Representation']") as? [XMLElement] ?? [] {
-            let id = r.attribute(forName: "id")?.stringValue ?? ""
-            let bw = Int(r.attribute(forName: "bandwidth")?.stringValue ?? "0") ?? 0
-            let w = Int(r.attribute(forName: "width")?.stringValue ?? "")
-            let h = Int(r.attribute(forName: "height")?.stringValue ?? "")
+            let id = attr(r, "id") ?? ""
+            let bw = Int(attr(r, "bandwidth") ?? "0") ?? 0
+            let w = Int(attr(r, "width") ?? "")
+            let h = Int(attr(r, "height") ?? "")
             let pai = r.parent as? XMLElement
-            var t = pai?.attribute(forName: "contentType")?.stringValue ?? ""
+            var t = attr(pai, "contentType") ?? ""
             if t.isEmpty {
-                let mime = pai?.attribute(forName: "mimeType")?.stringValue ?? ""
+                let mime = attr(pai, "mimeType") ?? ""
                 t = mime.contains("audio") ? "audio" : (mime.contains("text") ? "text" : "video")
             }
             reps.append(Representacao(id: id, bandwidth: bw, largura: w, altura: h, tipo: t))
         }
 
         return MPD(tipo: tipo,
-                   duracao: duracaoIso(raiz?.attribute(forName: "mediaPresentationDuration")?.stringValue),
-                   janelaAtras: duracaoIso(raiz?.attribute(forName: "timeShiftBufferDepth")?.stringValue),
-                   atualizaCada: duracaoIso(raiz?.attribute(forName: "minimumUpdatePeriod")?.stringValue) ?? 3,
+                   duracao: duracaoIso(attr(raiz, "mediaPresentationDuration")),
+                   janelaAtras: duracaoIso(attr(raiz, "timeShiftBufferDepth")),
+                   atualizaCada: duracaoIso(attr(raiz, "minimumUpdatePeriod")) ?? 3,
                    baseURL: base.flatMap { URL(string: $0) },
                    template: media,
                    timescale: escala,

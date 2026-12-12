@@ -108,7 +108,8 @@ public enum CENC {
     }
 
     /// Amostras do segmento: offset, tamanho, IV e subamostras (cenc com pattern).
-    public static func amostras(_ seg: [UInt8]) -> [Amostra] {
+    public static func amostras(_ seg: [UInt8], ivSize: Int = 16) -> [Amostra] {
+        let nIv = max(8, min(16, ivSize))
         guard let moof = MP4.acha(seg, ["moof"]) else { return [] }
         var saida: [Amostra] = []
         for traf in MP4.caixas(seg, moof.inicio, moof.fim) where traf.tipo == "traf" {
@@ -144,8 +145,8 @@ public enum CENC {
                     let n = Int(MP4.u32(seg, c.inicio + 4))
                     var p = c.inicio + 8
                     for _ in 0..<n {
-                        guard p + 16 <= seg.count else { break }
-                        ivs.append(Array(seg[p..<(p + 16)])); p += 16
+                        guard p + nIv <= seg.count else { break }
+                        ivs.append(Array(seg[p..<(p + nIv)])); p += nIv
                         if flags & 0x02 != 0 {
                             guard p + 2 <= seg.count else { break }
                             let q = Int(MP4.u16(seg, p)); p += 2
@@ -190,12 +191,13 @@ public enum CENC {
     /// trechos em claro das subamostras — por isso o fluxo e gerado do tamanho
     /// da amostra e aplicado so nas faixas protegidas.
     public static func decifra(initSegment: Data, segmento: Data, chave: Data) throws -> Data {
-        _ = try infoCifra(initSegment: initSegment)
+        let info = try infoCifra(initSegment: initSegment)
         let seg = [UInt8](segmento)
         var out = seg
         let key = [UInt8](chave)
+        let nIv = info.ivPorAmostra == 0 ? 16 : info.ivPorAmostra
 
-        for a in amostras(seg) where !a.iv.isEmpty {
+        for a in amostras(seg, ivSize: nIv) where !a.iv.isEmpty {
             guard a.offset >= 0, a.offset + a.tamanho <= seg.count, a.tamanho > 0 else { continue }
             let ks = fluxo(key, a.iv, tamanho: a.tamanho)
             if a.subamostras.isEmpty {

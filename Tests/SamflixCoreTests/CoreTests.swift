@@ -64,7 +64,7 @@ final class CENCTests: XCTestCase {
         let subs: [(Int, Int)] = [(100, 100), (100, 0)]
         let cifrado = try cifraCTR(claro: claro, chave: chave, iv: iv, subs: subs)
 
-        let initSeg = initFalso(kid: chave, ivSize: 8, subs: true)
+        let initSeg = initFalso(kid: chave, ivSize: UInt8(iv.count), subs: true)
         let seg = segmentoFalso(payload: cifrado, iv: iv, subs: subs, tamanho: claro.count)
 
         let saida = try CENC.decifra(initSegment: initSeg, segmento: seg, chave: chave)
