@@ -32,7 +32,7 @@ public final class MotorPlayer: ObservableObject {
 
     public let player = AVPlayer()
 
-    private let servidor = ServidorLocal()
+    private let fonte = FonteHLS()
     private var tarefa: Task<Void, Never>?
     private var base: URL
     private var pid: String = ""
@@ -63,7 +63,7 @@ public final class MotorPlayer: ObservableObject {
         tarefa?.cancel(); tarefa = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
-        servidor.parar()
+        fonte.limpar()
         estado = "parado"
         ultimoPublicado = -1
         mpd = nil
@@ -96,9 +96,11 @@ public final class MotorPlayer: ObservableObject {
                     if representacao == nil { representacao = novo.melhorVideo }
                     if inicializacao == nil {
                         inicializacao = try await baixaInicializacao(novo, rep: representacao)
-                        let url = try servidor.subir()
-                        urlLocal = url
-                        player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                        // sem servidor: o AVPlayer usa o esquema samflix:// e o
+                        // delegate entrega playlist e fragmentos decifrados
+                        let asset = fonte.asset()
+                        urlLocal = asset.url
+                        player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
                         player.play()
                     }
                 }
@@ -112,7 +114,7 @@ public final class MotorPlayer: ObservableObject {
                     do {
                         let cifrado = try await baixa(u)
                         let claro = try CENC.decifra(initSegment: initD, segmento: cifrado, chave: chave)
-                        servidor.publicar(.init(numero: seg.t, duracao: seg.d,
+                        fonte.publicar(.init(numero: seg.t, duracao: seg.d,
                                                 dados: claro, inicializacao: initD))
                         ultimoPublicado = seg.t
                         estado = "tocando"
