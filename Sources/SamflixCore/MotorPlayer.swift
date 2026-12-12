@@ -5,9 +5,10 @@ import Combine
 
 /// Motor de reproducao do SamflixTV no aparelho.
 ///
-/// Fluxo: bridge entrega manifesto + chave -> o manifesto aponta para o CDN ->
-/// cada fragmento e baixado do CDN, decifrado aqui (CENC/ClearKey) e publicado
-/// num AVAssetResourceLoader -> o AVPlayer recebe os trechos em memoria, sem porta.
+/// O bridge entrega o manifesto e a chave; o CDN entrega os fragmentos cifrados;
+/// cada fragmento e decifrado aqui (CENC/ClearKey) e publicado no AVPlayer por um
+/// AVAssetResourceLoader — sem servidor local, sem porta aberta.
+/// Video e audio sao faixas DASH separadas e sao tratados assim.
 @MainActor
 public final class MotorPlayer: ObservableObject {
 
@@ -38,19 +39,20 @@ public final class MotorPlayer: ObservableObject {
     private let fonte = FonteHLS()
     private var tarefa: Task<Void, Never>?
     private var base: URL
-    private var pid: String = ""
     private var mpd: MPD?
-    private var representacao: MPD.Representacao?
+    private var repVideo: MPD.Representacao?
+    private var repAudio: MPD.Representacao?
+    private var initVideo: Data?
+    private var initAudio: Data?
+    private var ultimoVideo = -1
+    private var ultimoAudio = -1
     private var chave: Data?
-    private var inicializacao: Data?
-    private var ultimoPublicado = -1
 
     public init(bridge: URL) {
         self.base = bridge
         player.automaticallyWaitsToMinimizeStalling = true
     }
 
-    /// Troca o endereco do bridge sem reiniciar o app.
     public func trocarBridge(_ url: URL) {
         fechar()
         base = url
@@ -58,7 +60,6 @@ public final class MotorPlayer: ObservableObject {
 
     public func abrir(pid: String) {
         fechar()
-        self.pid = pid
         tarefa = Task { await laco(pid: pid) }
     }
 
@@ -68,10 +69,15 @@ public final class MotorPlayer: ObservableObject {
         player.replaceCurrentItem(with: nil)
         fonte.limpar()
         estado = "parado"
-        ultimoPublicado = -1
         mpd = nil
+        repVideo = nil
+        repAudio = nil
+        initVideo = nil
+        initAudio = nil
+        ultimoVideo = -1
+        ultimoAudio = -1
         chave = nil
-        inicializacao = nil
+        erro = nil
     }
 
     // MARK: - laco principal
@@ -79,7 +85,6 @@ public final class MotorPlayer: ObservableObject {
     private func laco(pid: String) async {
         do {
             estado = "pedindo o canal"
-            // query tem que ser query: appendingPathComponent escaparia o "?"
             var partes = URLComponents(url: base.appendingPathComponent("play"),
                                        resolvingAgainstBaseURL: false)
             partes?.queryItems = [URLQueryItem(name: "pid", value: pid)]
@@ -92,92 +97,109 @@ public final class MotorPlayer: ObservableObject {
                 throw NSError(domain: "motor", code: 1,
                               userInfo: [NSLocalizedDescriptionKey: "bridge sem url_ck/lic"])
             }
+
             estado = "pegando a chave"
-            chave = try await pegaChave(base.appendingPathComponent(caminhoLic.trimmingCharacters(in: CharacterSet(charactersIn: "/"))))
+            chave = try await pegaChave(relativo(caminhoLic))
+            let urlManifesto = relativo(caminhoManifesto)
 
-            let urlManifesto = base.appendingPathComponent(caminhoManifesto.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
             var relogio = Date.distantPast
-
             while !Task.isCancelled {
                 if Date().timeIntervalSince(relogio) > 3 {
                     relogio = Date()
-                    let xml = try await baixa(urlManifesto)
-                    let novo = try MPD.parse(xml)
+                    let novo = try MPD.parse(try await baixa(urlManifesto))
                     mpd = novo
-                    if representacao == nil { representacao = novo.melhorVideo }
-                    if inicializacao == nil {
-                        inicializacao = try await baixaInicializacao(novo, rep: representacao)
-                        // sem servidor: o AVPlayer usa o esquema samflix:// e o
-                        // delegate entrega playlist e fragmentos decifrados
-                        let asset = fonte.asset()
-                        urlLocal = asset.url
-                        player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-                        player.play()
+                    if repVideo == nil {
+                        repVideo = novo.melhorVideo
+                        repAudio = novo.melhorAudio
+                    }
+                    if initVideo == nil {
+                        try await preparaInicializacoes(novo)
                     }
                 }
-                guard let m = mpd, let rep = representacao, let chave = chave,
-                      let initD = inicializacao else { break }
+                guard let m = mpd, let repV = repVideo, let key = chave, let iv = initVideo else { break }
 
-                // publica os trechos novos que ja existem no manifesto
-                let disponiveis = m.segmentos.suffix(8)
-                for seg in disponiveis where seg.t > ultimoPublicado {
-                    guard let u = m.urlFragmento(rep, t: seg.t) else { continue }
-                    do {
-                        let cifrado = try await baixa(u)
-                        let claro = try CENC.decifra(initSegment: initD, segmento: cifrado, chave: chave)
-                        fonte.publicar(.init(numero: seg.t, duracao: seg.d,
-                                                dados: claro, inicializacao: initD))
-                        ultimoPublicado = seg.t
+                for seg in m.segmentos.suffix(8) where seg.t > ultimoVideo {
+                    if let claro = try? await baixaEDecifra(m, repV, seg.t, iv, key) {
+                        fonte.publicarVideo(.init(numero: seg.t, duracao: seg.d, dados: claro))
+                        ultimoVideo = seg.t
                         estado = "tocando"
-                        qualidade = rep.rotulo
-                    } catch {
-                        // segmento isolado pode falhar (borda do CDN): segue o laco
-                        continue
+                        qualidade = repV.rotulo
                     }
                 }
+
+                if let repA = repAudio, let ia = initAudio,
+                   let audioTimeline = Optional(repA.timeline) {
+                    for seg in audioTimeline.suffix(8) where seg.t > ultimoAudio {
+                        if let claro = try? await baixaEDecifra(m, repA, seg.t, ia, key) {
+                            fonte.publicarAudio(.init(numero: seg.t, duracao: seg.d, dados: claro))
+                            ultimoAudio = seg.t
+                        }
+                    }
+                }
+
                 atualizaAtraso()
-                try await Task.sleep(nanoseconds: UInt64(max(1.0, m.duracaoSegmento) * 1_000_000_000))
+                let espera = max(1.0, m.duracaoSegmento)
+                try await Task.sleep(nanoseconds: UInt64(espera * 1_000_000_000))
             }
         } catch {
-            erro = (error as NSError).localizedDescription
-            estado = "erro"
-        }
-    }
-
-    private func atualizaAtraso() {
-        guard let m = mpd, let ultimo = m.ultimoTempo else { return }
-        let atual = ultimoPublicado > 0 ? ultimoPublicado : ultimo
-        let diferenca = Double(ultimo - atual)
-        let escala = Double(m.timescale)
-        let segundos = diferenca / escala
-        atrasoSegundos = segundos > 0 ? Int(segundos) : 0
-    }
-
-    // MARK: - rede
-
-    private func baixaInicializacao(_ m: MPD, rep: MPD.Representacao?) async throws -> Data {
-        // o CDN ja publica a inicializacao no SegmentTemplate; se nao houver,
-        // usa o primeiro segmento como init (ftyp+moov) quando ele existir.
-        if let base = m.baseURL, let tmpl = m.template, let r = rep {
-            let alvo = tmpl
-                .replacingOccurrences(of: "$RepresentationID$", with: r.id)
-                .replacingOccurrences(of: "$Bandwidth$", with: String(r.bandwidth))
-                .replacingOccurrences(of: "$Time$", with: "0")
-            if let u = URL(string: alvo, relativeTo: base)?.absoluteURL {
-                if let d = try? await baixa(u) { return d }
+            if !Task.isCancelled {
+                erro = (error as NSError).localizedDescription
+                estado = "erro"
             }
         }
-        throw NSError(domain: "motor", code: 3, userInfo: [NSLocalizedDescriptionKey: "sem segmento de inicializacao"])
+    }
+
+    private func preparaInicializacoes(_ m: MPD) async throws {
+        guard let repV = repVideo else {
+            throw NSError(domain: "motor", code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "manifesto sem faixa de video"])
+        }
+        guard let uV = m.urlInicializacao(repV) else {
+            throw NSError(domain: "motor", code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "manifesto sem initialization do video"])
+        }
+        let dV = try await baixa(uV)
+        var dA: Data?
+        if let repA = repAudio, let uA = m.urlInicializacao(repA) {
+            dA = try? await baixa(uA)
+        }
+        initVideo = dV
+        initAudio = dA
+        fonte.definirInicializacao(video: dV, larguraVideo: repV.bandwidth,
+                                   audio: dA, larguraAudio: repAudio?.bandwidth ?? 0)
+        let asset = fonte.asset()
+        urlLocal = asset.url
+        player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        player.play()
+    }
+
+    private func baixaEDecifra(_ m: MPD, _ rep: MPD.Representacao, _ t: Int,
+                               _ initSeg: Data, _ key: Data) async throws -> Data {
+        guard let u = m.urlFragmento(rep, t: t) else {
+            throw NSError(domain: "motor", code: 6,
+                          userInfo: [NSLocalizedDescriptionKey: "sem url de fragmento para \(t)"])
+        }
+        let cifrado = try await baixa(u)
+        return try CENC.decifra(initSegment: initSeg, segmento: cifrado, chave: key)
+    }
+
+    // MARK: - utilidades
+
+    private func relativo(_ caminho: String) -> URL {
+        let limpo = caminho.hasPrefix("/") ? String(caminho.dropFirst()) : caminho
+        return base.appendingPathComponent(limpo)
     }
 
     private func pegaChave(_ url: URL) async throws -> Data {
         let dados = try await baixa(url)
         let lic = try JSONDecoder().decode(ChaveClearKey.self, from: dados)
         guard let k = lic.keys.first?.k else {
-            throw NSError(domain: "motor", code: 4, userInfo: [NSLocalizedDescriptionKey: "licenca sem chave"])
+            throw NSError(domain: "motor", code: 4,
+                          userInfo: [NSLocalizedDescriptionKey: "licenca sem chave"])
         }
         guard let d = Data(base64Url: k), d.count == 16 else {
-            throw NSError(domain: "motor", code: 5, userInfo: [NSLocalizedDescriptionKey: "chave invalida"])
+            throw NSError(domain: "motor", code: 5,
+                          userInfo: [NSLocalizedDescriptionKey: "chave invalida"])
         }
         return d
     }
@@ -185,14 +207,14 @@ public final class MotorPlayer: ObservableObject {
     private func baixa(_ url: URL) async throws -> Data {
         var pedido = URLRequest(url: url)
         pedido.timeoutInterval = 20
-        // o CDN da operadora exige os mesmos cabecalhos do app oficial
         pedido.setValue(MotorPlayer.ua, forHTTPHeaderField: "User-Agent")
         pedido.setValue("https://www.vivotv.com.br", forHTTPHeaderField: "Origin")
         pedido.setValue("https://www.vivotv.com.br/", forHTTPHeaderField: "Referer")
         let (d, r) = try await URLSession.shared.data(for: pedido)
         if let h = r as? HTTPURLResponse, h.statusCode >= 400 {
+            let consulta = url.query.map { "?" + $0 } ?? ""
             throw NSError(domain: "motor", code: h.statusCode,
-                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(h.statusCode) em \(url.path)\(url.query.map { "?" + $0 } ?? "")"])
+                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(h.statusCode) em \(url.path)\(consulta)"])
         }
         return d
     }
@@ -200,6 +222,13 @@ public final class MotorPlayer: ObservableObject {
     private func getJSON<T: Decodable>(_ url: URL) async throws -> T {
         let d = try await baixa(url)
         return try JSONDecoder().decode(T.self, from: d)
+    }
+
+    private func atualizaAtraso() {
+        guard let m = mpd, let ultimo = m.ultimoTempo else { return }
+        let atual = ultimoVideo > 0 ? ultimoVideo : ultimo
+        let segundos = Double(ultimo - atual) / 10_000_000
+        atrasoSegundos = segundos > 0 ? Int(segundos) : 0
     }
 }
 

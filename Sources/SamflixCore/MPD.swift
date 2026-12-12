@@ -1,11 +1,11 @@
 import Foundation
 
-/// Manifesto DASH do CDN, no subconjunto que a operadora entrega:
-/// SegmentTemplate com $Time$, janela dinamica e uma Representacao por qualidade.
+/// Manifesto DASH do CDN, no subconjunto que a operadora entrega.
 ///
-/// A leitura e feita por varredura de tags, sem XMLDocument: ele nao existe no
-/// build iOS e no Linux muda de modulo. Um leitor proprio resolve nos dois e
-/// aceita o manifesto com namespace padrao sem reclamar.
+/// Cada AdaptationSet tem o seu SegmentTemplate (video e audio sao faixas
+/// separadas, com timescale proprio e fragmentos proprios), entao a leitura
+/// guarda o template dentro de cada Representacao. Ler so o primeiro template
+/// daria video sem audio.
 public struct MPD {
 
     public struct Representacao: Equatable {
@@ -13,7 +13,12 @@ public struct MPD {
         public let bandwidth: Int
         public let largura: Int?
         public let altura: Int?
-        public let tipo: String          // video | audio | text
+        public let tipo: String            // video | audio | text
+        public let media: String
+        public let inicializacao: String?
+        public let timescale: Int
+        public let timeline: [Segmento]
+
         public var rotulo: String { altura.map { "\($0)p" } ?? (tipo == "audio" ? "audio" : id) }
     }
 
@@ -27,14 +32,11 @@ public struct MPD {
     public let janelaAtras: Double?
     public let atualizaCada: Double
     public let baseURL: URL?
-    public let template: String?
-    public let timescale: Int
     public let representacoes: [Representacao]
     public let segmentos: [Segmento]
 
-    // MARK: - leitura
+    // MARK: - varredura de tags (sem XMLDocument: nao existe no iOS)
 
-    /// Uma tag do documento: nome e atributos.
     struct Tag {
         let nome: String
         let atributos: [String: String]
@@ -61,7 +63,6 @@ public struct MPD {
         var d: [String: String] = [:]
         var i = corpo.startIndex
         while let igual = corpo[i...].firstIndex(of: "=") {
-            // nome: volta ate o espaco anterior
             var j = igual
             while j > corpo.startIndex {
                 let anterior = corpo.index(before: j)
@@ -96,49 +97,60 @@ public struct MPD {
     public static func parse(_ dados: Data) throws -> MPD {
         let texto = String(decoding: dados, as: UTF8.self)
         let lista = tags(texto)
-
-        func primeiro(_ nome: String) -> Tag? { lista.first { $0.nome == nome } }
-
-        let mpdTag = primeiro("MPD")
+        let mpdTag = lista.first { $0.nome == "MPD" }
         let tipo = mpdTag?.atributos["type"] ?? "dynamic"
 
         var reps: [Representacao] = []
         var tipoAtual = "video"
+        var mediaAtual = ""
+        var initAtual: String?
+        var escalaAtual = 10_000_000
+        var timelineAtual: [Segmento] = []
+
+        // varredura com estado: cada AdaptationSet tem template e timeline proprios
         for t in lista {
-            if t.nome == "AdaptationSet" {
+            switch t.nome {
+            case "AdaptationSet":
                 let ct = t.atributos["contentType"] ?? ""
                 if !ct.isEmpty { tipoAtual = ct }
                 else if let mime = t.atributos["mimeType"] {
                     tipoAtual = mime.contains("audio") ? "audio" : (mime.contains("text") ? "text" : "video")
                 }
-            }
-            if t.nome == "Representation" {
+                mediaAtual = ""
+                initAtual = nil
+                escalaAtual = 10_000_000
+                timelineAtual = []
+            case "SegmentTemplate":
+                mediaAtual = t.atributos["media"] ?? ""
+                initAtual = t.atributos["initialization"]
+                escalaAtual = Int(t.atributos["timescale"] ?? "10000000") ?? 10_000_000
+            case "S":
+                let ini = Int(t.atributos["t"] ?? "0") ?? 0
+                let dur = Double(t.atributos["d"] ?? "0") ?? 0
+                timelineAtual.append(Segmento(t: ini, d: dur / Double(escalaAtual)))
+            case "Representation":
                 reps.append(Representacao(id: t.atributos["id"] ?? "",
                                           bandwidth: Int(t.atributos["bandwidth"] ?? "0") ?? 0,
                                           largura: Int(t.atributos["width"] ?? ""),
                                           altura: Int(t.atributos["height"] ?? ""),
-                                          tipo: tipoAtual))
+                                          tipo: tipoAtual,
+                                          media: mediaAtual,
+                                          inicializacao: initAtual,
+                                          timescale: escalaAtual,
+                                          timeline: timelineAtual))
+            default: break
             }
         }
 
+        // a timeline de referencia e a do video (borda do ao vivo, atraso)
         var segs: [Segmento] = []
-        let tmpl = primeiro("SegmentTemplate")
-        let escala = Int(tmpl?.atributos["timescale"] ?? "10000000") ?? 10_000_000
-        for t in lista where t.nome == "S" {
-            let inicio = Int(t.atributos["t"] ?? "0") ?? 0
-            let dur = Double(t.atributos["d"] ?? "0") ?? 0
-            segs.append(Segmento(t: inicio, d: dur / Double(escala)))
-        }
-
-        let base = valor(texto, "BaseURL")
+        for r in reps where r.tipo == "video" { segs = r.timeline; break }
 
         return MPD(tipo: tipo,
                    duracao: duracaoIso(mpdTag?.atributos["mediaPresentationDuration"]),
                    janelaAtras: duracaoIso(mpdTag?.atributos["timeShiftBufferDepth"]),
                    atualizaCada: duracaoIso(mpdTag?.atributos["minimumUpdatePeriod"]) ?? 3,
-                   baseURL: base.flatMap { URL(string: $0) },
-                   template: tmpl?.atributos["media"],
-                   timescale: escala,
+                   baseURL: valor(texto, "BaseURL").flatMap { URL(string: $0) },
                    representacoes: reps,
                    segmentos: segs)
     }
@@ -162,14 +174,24 @@ public struct MPD {
         return total
     }
 
-    public func urlFragmento(_ rep: Representacao, t: Int) -> URL? {
-        guard let base = baseURL, let tmpl = template else { return nil }
-        let caminho = tmpl
+    private func monta(_ template: String, _ rep: Representacao, t: String) -> URL? {
+        guard let base = baseURL else { return nil }
+        let caminho = template
             .replacingOccurrences(of: "$RepresentationID$", with: rep.id)
             .replacingOccurrences(of: "$Bandwidth$", with: String(rep.bandwidth))
-            .replacingOccurrences(of: "$Time$", with: String(t))
+            .replacingOccurrences(of: "$Time$", with: t)
         if let u = URL(string: caminho, relativeTo: base) { return u.absoluteURL }
         return URL(string: base.absoluteString + caminho)
+    }
+
+    public func urlFragmento(_ rep: Representacao, t: Int) -> URL? {
+        monta(rep.media, rep, t: String(t))
+    }
+
+    /// O init vem do atributo initialization do SegmentTemplate, nao do media.
+    public func urlInicializacao(_ rep: Representacao) -> URL? {
+        guard let ini = rep.inicializacao else { return nil }
+        return monta(ini, rep, t: "Init")
     }
 
     public var videos: [Representacao] { representacoes.filter { $0.tipo == "video" } }
@@ -177,10 +199,20 @@ public struct MPD {
 
     public var melhorVideo: Representacao? {
         var melhor: Representacao?
-        for r in videos where r.tipo == "video" {
-            if melhor == nil { melhor = r; continue }
-            let altR = r.altura ?? 0, altM = melhor!.altura ?? 0
-            if altR > altM || (altR == altM && r.bandwidth > melhor!.bandwidth) { melhor = r }
+        for r in videos {
+            guard let m = melhor else { melhor = r; continue }
+            let altR = r.altura ?? 0, altM = m.altura ?? 0
+            if altR > altM || (altR == altM && r.bandwidth > m.bandwidth) { melhor = r }
+        }
+        return melhor
+    }
+
+    /// Audio de maior banda (normalmente uma faixa so).
+    public var melhorAudio: Representacao? {
+        var melhor: Representacao?
+        for a in audios {
+            guard let m = melhor else { melhor = a; continue }
+            if a.bandwidth > m.bandwidth { melhor = a }
         }
         return melhor
     }

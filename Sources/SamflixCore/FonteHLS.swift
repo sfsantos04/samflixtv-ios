@@ -4,10 +4,9 @@ import AVFoundation
 
 /// Fonte de midia sem servidor nenhum.
 ///
-/// O AVPlayer pede um HLS comum, mas a URL usa um esquema proprio (`samflix://`).
-/// Quem responde e este delegate: devolve a playlist viva e os fragmentos ja
-/// decifrados, em memoria. Nao abre porta, nao usa rede local, nao depende de
-/// servidor — o mesmo caminho que players nativos de IPTV usam.
+/// O AVPlayer pede um HLS com esquema proprio (`samflix://`) e este delegate
+/// responde em memoria: playlist mestre, duas playlists (video e audio) e os
+/// fragmentos ja decifrados. Nenhuma porta aberta, nada escutando na rede.
 public final class FonteHLS: NSObject, AVAssetResourceLoaderDelegate {
 
     public static let esquema = "samflix"
@@ -15,109 +14,146 @@ public final class FonteHLS: NSObject, AVAssetResourceLoaderDelegate {
     public struct Trecho {
         public let numero: Int
         public let duracao: Double
-        public let dados: Data            // fragmento em claro (moof+mdat)
-        public let inicializacao: Data    // init em claro (ftyp+moov)
+        public let dados: Data
+    }
+
+    public struct Faixa {
+        var trechos: [Int: Trecho] = [:]
+        var ordem: [Int] = []
+        var inicializacao = Data()
+        var duracao: Double = 6
+        var largura: Int = 0        // banda para a playlist mestre
     }
 
     private let fila = DispatchQueue(label: "samflix.fonte")
-    private var trechos: [Int: Trecho] = [:]
-    private var ordem: [Int] = []
-    private var duracaoAlvo: Double = 6
+    private var video = Faixa()
+    private var audio = Faixa()
     private var aoPedirPlaylist: (() -> Void)?
 
-    /// Avisa quando o player pede a playlist (hora de renovar o manifesto).
     public func quandoPedirPlaylist(_ acao: @escaping () -> Void) {
         fila.sync { aoPedirPlaylist = acao }
     }
 
-    public func publicar(_ t: Trecho) {
+    public func definirInicializacao(video v: Data, larguraVideo: Int, audio a: Data?, larguraAudio: Int) {
         fila.async {
-            self.trechos[t.numero] = t
-            if !self.ordem.contains(t.numero) { self.ordem.append(t.numero) }
-            self.duracaoAlvo = max(self.duracaoAlvo, ceil(t.duracao))
-            while self.ordem.count > 24 {
-                let velho = self.ordem.removeFirst()
-                self.trechos.removeValue(forKey: velho)
+            self.video.inicializacao = v
+            self.video.largura = larguraVideo
+            if let a = a {
+                self.audio.inicializacao = a
+                self.audio.largura = larguraAudio
+            }
+        }
+    }
+
+    public func publicarVideo(_ t: Trecho) {
+        fila.async {
+            self.video.trechos[t.numero] = t
+            if !self.video.ordem.contains(t.numero) { self.video.ordem.append(t.numero) }
+            self.video.duracao = max(self.video.duracao, ceil(t.duracao))
+            while self.video.ordem.count > 24 {
+                let velho = self.video.ordem.removeFirst()
+                self.video.trechos.removeValue(forKey: velho)
+            }
+        }
+    }
+
+    public func publicarAudio(_ t: Trecho) {
+        fila.async {
+            self.audio.trechos[t.numero] = t
+            if !self.audio.ordem.contains(t.numero) { self.audio.ordem.append(t.numero) }
+            self.audio.duracao = max(self.audio.duracao, ceil(t.duracao))
+            while self.audio.ordem.count > 24 {
+                let velho = self.audio.ordem.removeFirst()
+                self.audio.trechos.removeValue(forKey: velho)
             }
         }
     }
 
     public func limpar() {
         fila.async {
-            self.trechos.removeAll()
-            self.ordem.removeAll()
-            self.duracaoAlvo = 6
+            self.video = Faixa()
+            self.audio = Faixa()
         }
     }
 
-    /// URL falsa que o AVPlayer vai pedir; o delegate responde por tras.
-    public var urlAsset: URL {
-        URL(string: "\(FonteHLS.esquema)://live/canal.m3u8")!
-    }
+    public var urlAsset: URL { URL(string: "\(FonteHLS.esquema)://live/canal.m3u8")! }
 
-    /// Monta o AVURLAsset com o delegate instalado.
     public func asset() -> AVURLAsset {
         let a = AVURLAsset(url: urlAsset)
         a.resourceLoader.setDelegate(self, queue: fila)
         return a
     }
 
-    // MARK: - playlist
+    // MARK: - playlists
 
-    private func playlist() -> Data {
+    private func mestre() -> Data {
+        let temAudio = !audio.inicializacao.isEmpty
+        var txt = "#EXTM3U\n#EXT-X-VERSION:7\n"
+        if temAudio {
+            txt += "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Audio\",DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n"
+        }
+        let banda = max(1, video.largura + (temAudio ? audio.largura : 0))
+        txt += "#EXT-X-STREAM-INF:BANDWIDTH=\(banda)"
+        if temAudio { txt += ",AUDIO=\"aud\"" }
+        txt += "\nvideo.m3u8\n"
+        return Data(txt.utf8)
+    }
+
+    private func playlist(_ f: Faixa, initNome: String, prefixo: String) -> Data {
         var txt = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:EVENT\n"
-        txt += "#EXT-X-TARGETDURATION:\(Int(duracaoAlvo))\n"
-        txt += "#EXT-X-MEDIA-SEQUENCE:\(ordem.first ?? 0)\n"
-        txt += "#EXT-X-MAP:URI=\"init.m4s\"\n"
-        for n in ordem {
-            guard let t = trechos[n] else { continue }
+        txt += "#EXT-X-TARGETDURATION:\(Int(f.duracao))\n"
+        txt += "#EXT-X-MEDIA-SEQUENCE:\(f.ordem.first ?? 0)\n"
+        txt += "#EXT-X-MAP:URI=\"\(initNome)\"\n"
+        for n in f.ordem {
+            guard let t = f.trechos[n] else { continue }
             txt += "#EXTINF:\(String(format: "%.3f", t.duracao)),\n"
-            txt += "seg\(n).m4s\n"
+            txt += "\(prefixo)\(n).m4s\n"
         }
         return Data(txt.utf8)
     }
 
-    // MARK: - AVAssetResourceLoaderDelegate
+    // MARK: - delegate
 
-    public func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+    public func resourceLoader(_ rl: AVAssetResourceLoader,
                                shouldWaitForLoadingOfRequestedResource pedido: AVAssetResourceLoadingRequest) -> Bool {
         guard let url = pedido.request.url else {
-            pedido.finishLoading(with: NSError(domain: "fonte", code: 1))
-            return false
+            pedido.finishLoading(with: NSError(domain: "fonte", code: 1)); return false
         }
         let nome = url.lastPathComponent
 
-        if nome.hasSuffix(".m3u8") {
-            let acao = fila.sync { aoPedirPlaylist }
-            acao?()
-            responder(pedido, com: playlist(), tipo: "application/vnd.apple.mpegurl")
-            return true
-        }
-
-        if nome == "init.m4s" {
-            let initD = fila.sync { trechos[ordem.last ?? -1]?.inicializacao ?? trechos.values.first?.inicializacao }
-            if let d = initD {
-                responder(pedido, com: d, tipo: "video/mp4")
-            } else {
-                pedido.finishLoading(with: NSError(domain: "fonte", code: 2,
-                                                  userInfo: [NSLocalizedDescriptionKey: "sem inicializacao"]))
+        let resposta: (Data, String)? = fila.sync {
+            switch nome {
+            case "canal.m3u8":
+                let acao = aoPedirPlaylist
+                acao?()
+                return (mestre(), "application/vnd.apple.mpegurl")
+            case "video.m3u8":
+                return (playlist(video, initNome: "vinit.m4s", prefixo: "seg"), "application/vnd.apple.mpegurl")
+            case "audio.m3u8":
+                return (playlist(audio, initNome: "ainit.m4s", prefixo: "aseg"), "application/vnd.apple.mpegurl")
+            case "vinit.m4s":
+                return video.inicializacao.isEmpty ? nil : (video.inicializacao, "video/mp4")
+            case "ainit.m4s":
+                return audio.inicializacao.isEmpty ? nil : (audio.inicializacao, "video/mp4")
+            default:
+                if nome.hasPrefix("aseg"), let n = Int(nome.dropFirst(4).replacingOccurrences(of: ".m4s", with: "")),
+                   let t = audio.trechos[n] {
+                    return (t.dados, "video/mp4")
+                }
+                if nome.hasPrefix("seg"), let n = Int(nome.dropFirst(3).replacingOccurrences(of: ".m4s", with: "")),
+                   let t = video.trechos[n] {
+                    return (t.dados, "video/mp4")
+                }
+                return nil
             }
-            return true
         }
 
-        if nome.hasPrefix("seg"), let n = Int(nome.dropFirst(3).replacingOccurrences(of: ".m4s", with: "")) {
-            let dados = fila.sync { trechos[n]?.dados }
-            if let d = dados {
-                responder(pedido, com: d, tipo: "video/mp4")
-            } else {
-                pedido.finishLoading(with: NSError(domain: "fonte", code: 3,
-                                                  userInfo: [NSLocalizedDescriptionKey: "trecho \(n) indisponivel"]))
-            }
+        guard let (dados, tipo) = resposta else {
+            pedido.finishLoading(with: NSError(domain: "fonte", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "\(nome) indisponivel"]))
             return true
         }
-
-        pedido.finishLoading(with: NSError(domain: "fonte", code: 4,
-                                          userInfo: [NSLocalizedDescriptionKey: "caminho \(nome)"]))
+        responder(pedido, com: dados, tipo: tipo)
         return true
     }
 
@@ -128,9 +164,8 @@ public final class FonteHLS: NSObject, AVAssetResourceLoaderDelegate {
             info.isByteRangeAccessSupported = true
         }
         var fatia = dados
-        if let faixa = pedido.dataRequest?.requestedOffset, faixa > 0 {
-            let ini = Int(faixa)
-            if ini < dados.count { fatia = dados.subdata(in: ini..<dados.count) }
+        if let desloc = pedido.dataRequest?.requestedOffset, desloc > 0, Int(desloc) < dados.count {
+            fatia = dados.subdata(in: Int(desloc)..<dados.count)
         }
         if let pedidoDados = pedido.dataRequest {
             let limite = pedidoDados.requestedLength > 0 ? min(pedidoDados.requestedLength, fatia.count) : fatia.count
