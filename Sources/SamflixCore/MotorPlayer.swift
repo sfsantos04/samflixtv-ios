@@ -32,6 +32,9 @@ public final class MotorPlayer: ObservableObject {
 
     public let player = AVPlayer()
 
+    /// Mesmo agente do app da operadora: o CDN recusa outros.
+    static let ua = "com.tid.enjoy/26.1.100 (Linux;Android 7.1.2) AndroidXMedia3/1.7.1"
+
     private let fonte = FonteHLS()
     private var tarefa: Task<Void, Never>?
     private var base: URL
@@ -182,7 +185,10 @@ public final class MotorPlayer: ObservableObject {
     private func baixa(_ url: URL) async throws -> Data {
         var pedido = URLRequest(url: url)
         pedido.timeoutInterval = 20
-        pedido.setValue("SamflixTV/1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        // o CDN da operadora exige os mesmos cabecalhos do app oficial
+        pedido.setValue(MotorPlayer.ua, forHTTPHeaderField: "User-Agent")
+        pedido.setValue("https://www.vivotv.com.br", forHTTPHeaderField: "Origin")
+        pedido.setValue("https://www.vivotv.com.br/", forHTTPHeaderField: "Referer")
         let (d, r) = try await URLSession.shared.data(for: pedido)
         if let h = r as? HTTPURLResponse, h.statusCode >= 400 {
             throw NSError(domain: "motor", code: h.statusCode,
