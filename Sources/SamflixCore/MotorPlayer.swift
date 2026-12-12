@@ -66,6 +66,8 @@ public final class MotorPlayer: ObservableObject {
     }
 
     public func trocarBridge(_ url: URL) {
+        // mesma URL nao deve derrubar a reproducao em andamento
+        if url.absoluteString == base.absoluteString { return }
         fechar("trocarBridge")
         base = url
     }
