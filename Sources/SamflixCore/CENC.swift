@@ -92,10 +92,12 @@ public enum CENC {
                 for t in MP4.caixas(d, c.inicio, c.fim) where t.tipo == "tenc" {
                     let ver = d[t.inicio]
                     if ver == 0 {
+                        guard t.inicio + 24 <= d.count else { throw CENCError.caixaAusente("tenc curto") }
                         return InfoCifra(kid: Data(d[(t.inicio + 8)..<(t.inicio + 24)]),
                                          ivPorAmostra: Int(d[t.inicio + 7]),
                                          temPadrao: d[t.inicio + 5] != 0)
                     }
+                    guard t.inicio + 23 <= d.count else { throw CENCError.caixaAusente("tenc curto") }
                     return InfoCifra(kid: Data(d[(t.inicio + 7)..<(t.inicio + 23)]),
                                      ivPorAmostra: Int(d[t.inicio + 6]),
                                      temPadrao: d[t.inicio + 5] != 0)

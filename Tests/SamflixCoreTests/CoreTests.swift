@@ -110,9 +110,10 @@ final class CENCTests: XCTestCase {
     private func initFalso(kid: Data, ivSize: UInt8, subs: Bool) -> Data {
         var tenc = Data([0, 0, 0, 0])          // version 0 + flags
         tenc.append(0)                          // reserved
+        tenc.append(0)                          // pattern (crypt/skip blocks)
         tenc.append(subs ? 1 : 0)               // default_isProtected
         tenc.append(ivSize)                     // default_Per_Sample_IV_Size
-        tenc.append(kid)
+        tenc.append(kid)                        // default_KID (16)
         let schi = caixa("schi", caixa("tenc", tenc))
         let sinf = caixa("sinf", schi)
         var entry = Data(repeating: 0, count: 78)   // VisualSampleEntry
