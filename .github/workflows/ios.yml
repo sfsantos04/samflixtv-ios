@@ -18,37 +18,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: swift test
+        shell: bash
         run: |
-          set +e
-          swift build 2>&1 | tee /tmp/build.log
-          st=${PIPESTATUS[0]}
+          swift build > /tmp/build.log 2>&1
+          st=$?
           if [ "$st" -ne 0 ]; then
+            echo "BUILD FALHOU"
+            tail -40 /tmp/build.log
             grep -E "error:" /tmp/build.log | head -12 | while IFS= read -r l; do
               echo "::error::$l"
             done
-            tail -25 /tmp/build.log | while IFS= read -r l; do
-              echo "::error::log $l"
-            done
+            URL=$(curl -s --data-binary @/tmp/build.log https://paste.rs 2>/dev/null)
+            echo "::error::log do build em $URL"
             exit 1
           fi
-          swift test 2>&1 | tee /tmp/test.log
-          st=${PIPESTATUS[0]}
+          swift test > /tmp/test.log 2>&1
+          st=$?
           if [ "$st" -ne 0 ]; then
-            grep -E "error|XCTAssert|failed" /tmp/test.log | head -12 | while IFS= read -r l; do
-              echo "::error::$l"
-            done
+            echo "TESTE FALHOU"
+            tail -40 /tmp/test.log
+            URL=$(curl -s --data-binary @/tmp/test.log https://paste.rs 2>/dev/null)
+            echo "::error::log do teste em $URL"
             exit 1
           fi
-      - name: publica o log
-        if: failure()
-        run: |
-          cp /tmp/build.log log-build.txt 2>/dev/null || echo "sem build.log" > log-build.txt
-          cp /tmp/test.log log-test.txt 2>/dev/null || echo "sem test.log" > log-test.txt
-          git config user.name "ci"
-          git config user.email "ci@samflix.local"
-          git add log-build.txt log-test.txt
-          git commit -m "log do CI" || true
-          git push || true
+          echo "nucleo ok: build e testes passaram"
 
   build:
     name: build do app
