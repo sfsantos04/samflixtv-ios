@@ -79,7 +79,8 @@ public final class MotorPlayer: ObservableObject {
     public func abrir(pid: String) {
         anota("abrir(\(pid))")
         fechar("abrir")
-        tarefa = Task { await laco(pid: pid) }
+        tarefa = Task { @MainActor in await self.laco(pid: pid) }
+        anota("tarefa criada")
     }
 
     public func fechar(_ motivo: String = "sem motivo") {
@@ -105,6 +106,7 @@ public final class MotorPlayer: ObservableObject {
     // MARK: - laco principal
 
     private func laco(pid: String) async {
+        anota("laco iniciou")
         do {
             estado = "pedindo o canal"
             anota("passo 1: pedindo /play")
