@@ -107,6 +107,7 @@ public final class MotorPlayer: ObservableObject {
     private func laco(pid: String) async {
         do {
             estado = "pedindo o canal"
+            anota("passo 1: pedindo /play")
             var partes = URLComponents(url: base.appendingPathComponent("play"),
                                        resolvingAgainstBaseURL: false)
             partes?.queryItems = [URLQueryItem(name: "pid", value: pid)]
@@ -115,30 +116,40 @@ public final class MotorPlayer: ObservableObject {
                               userInfo: [NSLocalizedDescriptionKey: "nao montou a url de /play"])
             }
             let play: RespostaPlay = try await getJSON(urlPlay)
+            anota("passo 2: play ok, ck=\(play.url_ck != nil)")
             guard let caminhoManifesto = play.url_ck, let caminhoLic = play.lic else {
                 throw NSError(domain: "motor", code: 1,
                               userInfo: [NSLocalizedDescriptionKey: "bridge sem url_ck/lic"])
             }
 
             estado = "pegando a chave"
+            anota("passo 3: pedindo a chave")
             chave = try await pegaChave(relativo(caminhoLic))
+            anota("passo 4: chave ok")
             let urlManifesto = relativo(caminhoManifesto)
 
             var relogio = Date.distantPast
             while !Task.isCancelled {
                 if Date().timeIntervalSince(relogio) > 3 {
                     relogio = Date()
-                    let novo = try MPD.parse(try await baixa(urlManifesto))
+                    anota("passo 5: baixando manifesto")
+                    let bruto = try await baixa(urlManifesto)
+                    let novo = try MPD.parse(bruto)
+                    anota("passo 6: manifesto \(bruto.count) B, \(novo.segmentos.count) segmentos, \(novo.representacoes.count) faixas")
                     mpd = novo
                     if repVideo == nil {
                         repVideo = novo.melhorVideo
                         repAudio = novo.melhorAudio
                     }
                     if initVideo == nil {
+                        anota("passo 7: baixando init")
                         try await preparaInicializacoes(novo)
                     }
                 }
-                guard let m = mpd, let repV = repVideo, let key = chave, let iv = initVideo else { break }
+                guard let m = mpd, let repV = repVideo, let key = chave, let iv = initVideo else {
+                    anota("parou: falta \(mpd == nil ? "manifesto " : "")\(repVideo == nil ? "video " : "")\(chave == nil ? "chave " : "")\(initVideo == nil ? "init" : "")")
+                    break
+                }
 
                 for seg in m.segmentos.suffix(8) where seg.t > ultimoVideo {
                     if let claro = try? await baixaEDecifra(m, repV, seg.t, iv, key) {
