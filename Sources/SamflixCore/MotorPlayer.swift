@@ -159,22 +159,28 @@ public final class MotorPlayer: ObservableObject {
                 }
 
                 for seg in m.segmentos.suffix(8) where seg.t > ultimoVideo {
-                    if let claro = try? await baixaEDecifra(m, repV, seg.t, iv, key) {
+                    do {
+                        let claro = try await baixaEDecifra(m, repV, seg.t, iv, key)
                         fonte.publicarVideo(.init(numero: seg.t, duracao: seg.d, dados: claro))
                         ultimoVideo = seg.t
                         estado = "tocando"
                         qualidade = repV.rotulo
                         montaPlayerSePuder()
+                    } catch {
+                        anota("video \(seg.t) falhou: \((error as NSError).localizedDescription)")
                     }
                 }
 
                 if let repA = repAudio, let ia = initAudio,
                    let audioTimeline = Optional(repA.timeline) {
                     for seg in audioTimeline.suffix(8) where seg.t > ultimoAudio {
-                        if let claro = try? await baixaEDecifra(m, repA, seg.t, ia, key) {
+                        do {
+                            let claro = try await baixaEDecifra(m, repA, seg.t, ia, key)
                             fonte.publicarAudio(.init(numero: seg.t, duracao: seg.d, dados: claro))
                             ultimoAudio = seg.t
                             montaPlayerSePuder()
+                        } catch {
+                            anota("audio \(seg.t) falhou: \((error as NSError).localizedDescription)")
                         }
                     }
                 }
