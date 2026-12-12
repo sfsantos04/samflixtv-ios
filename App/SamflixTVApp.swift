@@ -181,6 +181,9 @@ struct TelaPlayer: View {
                 if let e = sessao.motor.erro {
                     Text(e).font(.system(size: 12)).foregroundColor(.orange)
                 }
+                ForEach(Array(sessao.motor.trilha.enumerated()), id: \.offset) { _, linha in
+                    Text(linha).font(.system(size: 10)).foregroundColor(.white.opacity(0.45))
+                }
             }
             .padding(18)
             .background(.black.opacity(0.35))

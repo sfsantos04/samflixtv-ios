@@ -48,10 +48,17 @@ public final class MotorPlayer: ObservableObject {
     private var ultimoAudio = -1
     private var chave: Data?
     private var observers = Set<AnyCancellable>()
+    private var itemCriado = false
+    @Published public private(set) var trilha: [String] = []
 
     public init(bridge: URL) {
         self.base = bridge
         player.automaticallyWaitsToMinimizeStalling = true
+    }
+
+    private func anota(_ texto: String) {
+        trilha.append(texto)
+        if trilha.count > 6 { trilha.removeFirst() }
     }
 
     public func trocarBridge(_ url: URL) {
@@ -77,6 +84,7 @@ public final class MotorPlayer: ObservableObject {
         initAudio = nil
         ultimoVideo = -1
         ultimoAudio = -1
+        itemCriado = false
         chave = nil
         erro = nil
         observers.removeAll()
@@ -126,6 +134,7 @@ public final class MotorPlayer: ObservableObject {
                         ultimoVideo = seg.t
                         estado = "tocando"
                         qualidade = repV.rotulo
+                        montaPlayerSePuder()
                     }
                 }
 
@@ -169,8 +178,16 @@ public final class MotorPlayer: ObservableObject {
         initAudio = dA
         fonte.definirInicializacao(video: dV, larguraVideo: repV.bandwidth,
                                    audio: dA, larguraAudio: repAudio?.bandwidth ?? 0)
+        anota("init ok: video \(dV.count) B, audio \(dA?.count ?? 0) B")
+    }
+
+    /// Cria o item do AVPlayer so quando a playlist ja tem conteudo.
+    private func montaPlayerSePuder() {
+        guard !itemCriado, ultimoVideo > 0 else { return }
+        itemCriado = true
         let asset = fonte.asset()
         urlLocal = asset.url
+        anota("montando o player")
         let item = AVPlayerItem(asset: asset)
         // se o AVPlayer recusar a montagem, o motivo aparece na tela
         item.publisher(for: \.status)
