@@ -3,7 +3,12 @@ name: ios
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "log-*.txt"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   testar:
@@ -34,6 +39,16 @@ jobs:
             done
             exit 1
           fi
+      - name: publica o log
+        if: failure()
+        run: |
+          cp /tmp/build.log log-build.txt 2>/dev/null || echo "sem build.log" > log-build.txt
+          cp /tmp/test.log log-test.txt 2>/dev/null || echo "sem test.log" > log-test.txt
+          git config user.name "ci"
+          git config user.email "ci@samflix.local"
+          git add log-build.txt log-test.txt
+          git commit -m "log do CI" || true
+          git push || true
 
   build:
     name: build do app
