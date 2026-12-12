@@ -150,6 +150,7 @@ public final class MotorPlayer: ObservableObject {
                         if let claro = try? await baixaEDecifra(m, repA, seg.t, ia, key) {
                             fonte.publicarAudio(.init(numero: seg.t, duracao: seg.d, dados: claro))
                             ultimoAudio = seg.t
+                            montaPlayerSePuder()
                         }
                     }
                 }
@@ -189,7 +190,9 @@ public final class MotorPlayer: ObservableObject {
 
     /// Cria o item do AVPlayer so quando a playlist ja tem conteudo.
     private func montaPlayerSePuder() {
-        guard !itemCriado, ultimoVideo > 0 else { return }
+        // a playlist de audio so pode estar vazia se o canal nao tiver audio
+        let audioPronto = (repAudio == nil) || ultimoAudio > 0
+        guard !itemCriado, ultimoVideo > 0, audioPronto else { return }
         itemCriado = true
         let asset = fonte.asset()
         urlLocal = asset.url
