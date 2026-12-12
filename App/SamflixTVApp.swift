@@ -176,13 +176,14 @@ struct TelaPlayer: View {
             VideoSuperficie(player: sessao.motor.player).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 4) {
                 Text(canal.nome).font(.system(size: 15, weight: .semibold))
-                Text(sessao.motor.estado + "  ·  " + sessao.motor.qualidade)
+                Text(sessao.motor.estado + "  ·  " + sessao.motor.qualidade +
+                     "  ·  pedidos ao player: \(sessao.motor.pedidosAoPlayer)")
                     .font(.system(size: 12)).foregroundColor(.white.opacity(0.7))
                 if let e = sessao.motor.erro {
                     Text(e).font(.system(size: 12)).foregroundColor(.orange)
                 }
                 ForEach(Array(sessao.motor.trilha.enumerated()), id: \.offset) { _, linha in
-                    Text(linha).font(.system(size: 10)).foregroundColor(.white.opacity(0.45))
+                    Text(linha).font(.system(size: 9)).foregroundColor(.white.opacity(0.45))
                 }
             }
             .padding(18)

@@ -50,19 +50,23 @@ public final class MotorPlayer: ObservableObject {
     private var observers = Set<AnyCancellable>()
     private var itemCriado = false
     @Published public private(set) var trilha: [String] = []
+    @Published public private(set) var pedidosAoPlayer = 0
 
     public init(bridge: URL) {
         self.base = bridge
         player.automaticallyWaitsToMinimizeStalling = true
         fonte.aoEvento = { [weak self] msg in
             guard let self = self else { return }
-            Task { @MainActor in self.anota(msg) }
+            Task { @MainActor in
+                self.pedidosAoPlayer += 1
+                self.anota(msg)
+            }
         }
     }
 
     private func anota(_ texto: String) {
         trilha.append(texto)
-        if trilha.count > 10 { trilha.removeFirst() }
+        if trilha.count > 26 { trilha.removeFirst() }
     }
 
     public func trocarBridge(_ url: URL) {
