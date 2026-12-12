@@ -1,6 +1,5 @@
 import SwiftUI
 import AVKit
-import SamflixCore
 
 @main
 struct SamflixTVApp: App {

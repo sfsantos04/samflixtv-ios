@@ -63,6 +63,37 @@ jobs:
             "https://api.github.com/repos/${{ github.repository }}/issues" \
             --data @/tmp/issue.json > /dev/null
 
+  ipa:
+    name: IPA sem assinatura
+    needs: testar
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: xcodegen
+        run: brew install xcodegen && xcodegen generate
+      - name: arquiva sem assinatura
+        run: |
+          xcodebuild -project SamflixTV.xcodeproj -scheme SamflixTV \
+            -destination 'generic/platform=iOS' -configuration Release \
+            -archivePath build/app.xcarchive archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: empacota o ipa
+        run: |
+          mkdir -p build/Payload
+          cp -R build/app.xcarchive/Products/Applications/SamflixTV.app build/Payload/
+          cd build && zip -qry SamflixTV.ipa Payload
+          ls -la SamflixTV.ipa
+      - name: publica no release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ipa-${{ github.run_number }}
+          name: SamflixTV IPA ${{ github.run_number }}
+          files: build/SamflixTV.ipa
+          body: |
+            IPA sem assinatura, gerado do commit ${{ github.sha }}.
+            Instale com Sideloadly ou AltStore usando o seu Apple ID.
+
   build:
     name: build do app
     needs: testar
