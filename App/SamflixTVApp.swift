@@ -193,7 +193,7 @@ struct TelaPlayer: View {
             VStack {
                 Spacer()
                 HStack {
-                    Button("voltar") { sessao.motor.fechar(); sessao.atual = nil }
+                    Button("voltar") { sessao.motor.fechar("voltar"); sessao.atual = nil }
                         .buttonStyle(.bordered)
                     Spacer()
                 }.padding(24)

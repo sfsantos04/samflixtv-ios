@@ -66,18 +66,18 @@ public final class MotorPlayer: ObservableObject {
     }
 
     public func trocarBridge(_ url: URL) {
-        fechar()
+        fechar("trocarBridge")
         base = url
     }
 
     public func abrir(pid: String) {
         anota("abrir(\(pid))")
-        fechar()
+        fechar("abrir")
         tarefa = Task { await laco(pid: pid) }
     }
 
-    public func fechar() {
-        anota("fechar()")
+    public func fechar(_ motivo: String = "sem motivo") {
+        anota("fechar(\(motivo))")
         tarefa?.cancel(); tarefa = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
