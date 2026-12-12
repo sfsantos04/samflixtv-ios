@@ -158,31 +158,32 @@ public final class MotorPlayer: ObservableObject {
                     break
                 }
 
-                for seg in m.segmentos.suffix(8) where seg.t > ultimoVideo {
+                // video e audio em pares: o player monta no primeiro par, nao no
+                // fim da fila (antes esperava os 8 de video e o usuario saia)
+                let vSegs = Array(m.segmentos.filter { $0.t > ultimoVideo }.suffix(6))
+                let aSegs = Array(((repAudio?.timeline) ?? []).filter { $0.t > ultimoAudio }.suffix(6))
+                for (i, seg) in vSegs.enumerated() {
                     do {
                         let claro = try await baixaEDecifra(m, repV, seg.t, iv, key)
                         fonte.publicarVideo(.init(numero: seg.t, duracao: seg.d, dados: claro))
                         ultimoVideo = seg.t
                         estado = "tocando"
                         qualidade = repV.rotulo
-                        montaPlayerSePuder()
                     } catch {
                         anota("video \(seg.t) falhou: \((error as NSError).localizedDescription)")
                     }
-                }
 
-                if let repA = repAudio, let ia = initAudio,
-                   let audioTimeline = Optional(repA.timeline) {
-                    for seg in audioTimeline.suffix(8) where seg.t > ultimoAudio {
+                    if let repA = repAudio, let ia = initAudio, i < aSegs.count {
+                        let asg = aSegs[i]
                         do {
-                            let claro = try await baixaEDecifra(m, repA, seg.t, ia, key)
-                            fonte.publicarAudio(.init(numero: seg.t, duracao: seg.d, dados: claro))
-                            ultimoAudio = seg.t
-                            montaPlayerSePuder()
+                            let claroA = try await baixaEDecifra(m, repA, asg.t, ia, key)
+                            fonte.publicarAudio(.init(numero: asg.t, duracao: asg.d, dados: claroA))
+                            ultimoAudio = asg.t
                         } catch {
-                            anota("audio \(seg.t) falhou: \((error as NSError).localizedDescription)")
+                            anota("audio \(asg.t) falhou: \((error as NSError).localizedDescription)")
                         }
                     }
+                    montaPlayerSePuder()
                 }
 
                 atualizaAtraso()

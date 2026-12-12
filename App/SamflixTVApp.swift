@@ -63,8 +63,8 @@ final class Sessao: ObservableObject {
     }
 
     func abrir(_ c: Canal) {
+        // o motor e disparado pelo .task da tela (id = pid): um caminho so
         atual = c
-        motor.abrir(pid: c.pid)
     }
 }
 
