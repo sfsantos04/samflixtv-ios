@@ -20,9 +20,13 @@ public struct MPD {
         public let timeline: [Segmento]
 
         public var rotulo: String { altura.map { "\($0)p" } ?? (tipo == "audio" ? "audio" : id) }
+
+        public static func == (a: Representacao, b: Representacao) -> Bool {
+            a.id == b.id && a.bandwidth == b.bandwidth && a.tipo == b.tipo
+        }
     }
 
-    public struct Segmento {
+    public struct Segmento: Equatable {
         public let t: Int
         public let d: Double
     }
