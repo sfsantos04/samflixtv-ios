@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// Manifesto DASH do CDN, no subconjunto que a operadora entrega:
 /// SegmentTemplate com $Time$, janela dinamica, uma Representacao por qualidade.
