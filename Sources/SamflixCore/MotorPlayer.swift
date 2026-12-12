@@ -54,11 +54,15 @@ public final class MotorPlayer: ObservableObject {
     public init(bridge: URL) {
         self.base = bridge
         player.automaticallyWaitsToMinimizeStalling = true
+        fonte.aoEvento = { [weak self] msg in
+            guard let self = self else { return }
+            Task { @MainActor in self.anota(msg) }
+        }
     }
 
     private func anota(_ texto: String) {
         trilha.append(texto)
-        if trilha.count > 6 { trilha.removeFirst() }
+        if trilha.count > 10 { trilha.removeFirst() }
     }
 
     public func trocarBridge(_ url: URL) {
@@ -67,11 +71,13 @@ public final class MotorPlayer: ObservableObject {
     }
 
     public func abrir(pid: String) {
+        anota("abrir(\(pid))")
         fechar()
         tarefa = Task { await laco(pid: pid) }
     }
 
     public func fechar() {
+        anota("fechar()")
         tarefa?.cancel(); tarefa = nil
         player.pause()
         player.replaceCurrentItem(with: nil)

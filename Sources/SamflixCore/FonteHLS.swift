@@ -32,6 +32,7 @@ public final class FonteHLS: NSObject, AVAssetResourceLoaderDelegate {
     private var video = Faixa()
     private var audio = Faixa()
     private var aoPedirPlaylist: (() -> Void)?
+    public var aoEvento: ((String) -> Void)?
 
     public func quandoPedirPlaylist(_ acao: @escaping () -> Void) {
         trava.lock(); aoPedirPlaylist = acao; trava.unlock()
@@ -147,6 +148,8 @@ public final class FonteHLS: NSObject, AVAssetResourceLoaderDelegate {
             }
         }()
         trava.unlock()
+
+        if let aviso = self.aoEvento { aviso("pediu \(nome)") }
 
         guard let (dados, tipo) = resposta else {
             pedido.finishLoading(with: NSError(domain: "fonte", code: 2,
