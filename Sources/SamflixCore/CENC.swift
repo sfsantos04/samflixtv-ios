@@ -1,5 +1,4 @@
 import Foundation
-import CommonCrypto
 
 /// Decifrador CENC / ClearKey.
 ///
@@ -173,55 +172,34 @@ public enum CENC {
         return saida
     }
 
-    /// AES-128-CTR, IV da amostra completado com zeros ate 16 bytes.
-    static func ctr(_ chave: [UInt8], _ iv: [UInt8]) throws -> CCCryptorRef {
-        var iv16 = iv
-        if iv16.count < 16 { iv16.append(contentsOf: [UInt8](repeating: 0, count: 16 - iv16.count)) }
-        var ref: CCCryptorRef?
-        let st = iv16.withUnsafeBufferPointer { ivp in
-            chave.withUnsafeBufferPointer { kp in
-                CCCryptorCreateWithMode(CCOperation(kCCEncrypt), CCMode(kCCModeCTR),
-                                        CCAlgorithm(kCCAlgorithmAES), CCPadding(ccNoPadding),
-                                        ivp.baseAddress, kp.baseAddress, kCCKeySizeAES128,
-                                        nil, 0, 0, CCModeOptions(kCCModeOptionCTR_BE), &ref)
-            }
-        }
-        guard st == kCCSuccess, let r = ref else { throw CENCError.crypto(st) }
-        return r
-    }
-
-    static func aplicar(_ ref: CCCryptorRef, _ bloco: ArraySlice<UInt8>) -> [UInt8] {
-        let src = Array(bloco)
-        var saida = [UInt8](repeating: 0, count: src.count)
-        var movido = 0
-        _ = src.withUnsafeBytes { s in
-            saida.withUnsafeMutableBytes { dst in
-                CCCryptorUpdate(ref, s.baseAddress, src.count, dst.baseAddress, src.count, &movido)
-            }
-        }
-        return saida
+    /// Fluxo de chave (keystream) do AES-CTR para uma amostra inteira.
+    static func fluxo(_ chave: [UInt8], _ iv: [UInt8], tamanho: Int) -> [UInt8] {
+        AES128.ctr(chave, iv: iv, dados: [UInt8](repeating: 0, count: tamanho))
     }
 
     /// Decifra um segmento inteiro; devolve bytes em claro do mesmo tamanho.
+    ///
+    /// O contador de cada amostra corre por TODOS os bytes dela, inclusive os
+    /// trechos em claro das subamostras — por isso o fluxo e gerado do tamanho
+    /// da amostra e aplicado so nas faixas protegidas.
     public static func decifra(initSegment: Data, segmento: Data, chave: Data) throws -> Data {
         _ = try infoCifra(initSegment: initSegment)
         let seg = [UInt8](segmento)
         var out = seg
         let key = [UInt8](chave)
+
         for a in amostras(seg) where !a.iv.isEmpty {
-            guard a.offset >= 0, a.offset + a.tamanho <= seg.count else { continue }
-            let ref = try ctr(key, a.iv)
-            defer { CCCryptorRelease(ref) }
+            guard a.offset >= 0, a.offset + a.tamanho <= seg.count, a.tamanho > 0 else { continue }
+            let ks = fluxo(key, a.iv, tamanho: a.tamanho)
             if a.subamostras.isEmpty {
-                out.replaceSubrange(a.offset..<(a.offset + a.tamanho),
-                                    with: aplicar(ref, seg[a.offset..<(a.offset + a.tamanho)]))
+                for i in 0..<a.tamanho { out[a.offset + i] ^= ks[i] }
             } else {
-                var p = a.offset
+                var p = 0
                 for sa in a.subamostras {
                     p += sa.claro
-                    guard sa.protegido > 0, p + sa.protegido <= seg.count else { p += sa.protegido; continue }
-                    out.replaceSubrange(p..<(p + sa.protegido),
-                                        with: aplicar(ref, seg[p..<(p + sa.protegido)]))
+                    guard sa.protegido > 0 else { continue }
+                    guard p + sa.protegido <= a.tamanho else { break }
+                    for i in 0..<sa.protegido { out[a.offset + p + i] ^= ks[p + i] }
                     p += sa.protegido
                 }
             }
