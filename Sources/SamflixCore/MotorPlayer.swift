@@ -134,10 +134,12 @@ public final class MotorPlayer: ObservableObject {
     }
 
     private func atualizaAtraso() {
-        guard let m = mpd, let rep = representacao, let ultimo = m.ultimoTempo else { return }
+        guard let m = mpd, let ultimo = m.ultimoTempo else { return }
         let atual = ultimoPublicado > 0 ? ultimoPublicado : ultimo
-        atrasoSegundos = max(0, Int(Double(ultimo - atual) / 10_000_000 * m.timescale / 10_000_000))
-        _ = rep
+        let diferenca = Double(ultimo - atual)
+        let escala = Double(m.timescale)
+        let segundos = diferenca / escala
+        atrasoSegundos = segundos > 0 ? Int(segundos) : 0
     }
 
     // MARK: - rede

@@ -1,19 +1,11 @@
 import Foundation
-#if canImport(FoundationXML)
-import FoundationXML
-#endif
-
-
-/// Le um atributo sem depender de attribute(forName:), que no Linux (FoundationXML)
-/// devolve nil em alguns builds. Percorre a lista de atributos.
-func attr(_ el: XMLElement?, _ nome: String) -> String? {
-    guard let el = el, let lista = el.attributes else { return nil }
-    for a in lista where a.name == nome { return a.stringValue }
-    return nil
-}
 
 /// Manifesto DASH do CDN, no subconjunto que a operadora entrega:
-/// SegmentTemplate com $Time$, janela dinamica, uma Representacao por qualidade.
+/// SegmentTemplate com $Time$, janela dinamica e uma Representacao por qualidade.
+///
+/// A leitura e feita por varredura de tags, sem XMLDocument: ele nao existe no
+/// build iOS e no Linux muda de modulo. Um leitor proprio resolve nos dois e
+/// aceita o manifesto com namespace padrao sem reclamar.
 public struct MPD {
 
     public struct Representacao: Equatable {
@@ -22,60 +14,130 @@ public struct MPD {
         public let largura: Int?
         public let altura: Int?
         public let tipo: String          // video | audio | text
-        public var rotulo: String {
-            if let h = altura { return "\(h)p" }
-            return tipo == "audio" ? "audio" : id
-        }
+        public var rotulo: String { altura.map { "\($0)p" } ?? (tipo == "audio" ? "audio" : id) }
     }
 
-    public let tipo: String                // dynamic | static
+    public struct Segmento {
+        public let t: Int
+        public let d: Double
+    }
+
+    public let tipo: String
     public let duracao: Double?
-    public let janelaAtras: Double?        // timeShiftBufferDepth
+    public let janelaAtras: Double?
     public let atualizaCada: Double
     public let baseURL: URL?
     public let template: String?
     public let timescale: Int
     public let representacoes: [Representacao]
-    public let segmentos: [(t: Int, d: Double)]
+    public let segmentos: [Segmento]
 
-    public static func parse(_ xml: Data) throws -> MPD {
-        let doc = try XMLDocument(data: xml, options: [])
-        let raiz = doc.rootElement()
-        let tipo = attr(raiz, "type") ?? "dynamic"
+    // MARK: - leitura
 
-        let base = try doc.nodes(forXPath: "//*[local-name()='BaseURL']").first?.stringValue
-        let tmpl = (try doc.nodes(forXPath: "//*[local-name()='SegmentTemplate']").first as? XMLElement)
-        let media = attr(tmpl, "media")
-        let escala = Int(attr(tmpl, "timescale") ?? "10000000") ?? 10_000_000
+    /// Uma tag do documento: nome e atributos.
+    struct Tag {
+        let nome: String
+        let atributos: [String: String]
+    }
 
-        var segs: [(Int, Double)] = []
-        for n in try doc.nodes(forXPath: "//*[local-name()='S']") as? [XMLElement] ?? [] {
-            let t = Int(attr(n, "t") ?? "0") ?? 0
-            let d = Double(attr(n, "d") ?? "0") ?? 0
-            segs.append((t: t, d: d / Double(escala)))
+    static func tags(_ texto: String) -> [Tag] {
+        var saida: [Tag] = []
+        var i = texto.startIndex
+        while let abre = texto[i...].firstIndex(of: "<") {
+            guard let fecha = texto[abre...].firstIndex(of: ">") else { break }
+            var corpo = String(texto[texto.index(after: abre)..<fecha])
+            if corpo.hasPrefix("/") { i = texto.index(after: fecha); continue }
+            if corpo.hasSuffix("/") { corpo.removeLast() }
+            let nome = corpo.prefix { !$0.isWhitespace && $0 != "/" }
+            if !nome.isEmpty, nome.first != "?", nome.first != "!" {
+                saida.append(Tag(nome: String(nome), atributos: atributos(corpo)))
+            }
+            i = texto.index(after: fecha)
         }
+        return saida
+    }
+
+    static func atributos(_ corpo: String) -> [String: String] {
+        var d: [String: String] = [:]
+        var i = corpo.startIndex
+        while let igual = corpo[i...].firstIndex(of: "=") {
+            // nome: volta ate o espaco anterior
+            var j = igual
+            while j > corpo.startIndex {
+                let anterior = corpo.index(before: j)
+                if corpo[anterior].isWhitespace { break }
+                j = anterior
+            }
+            let nome = String(corpo[j..<igual]).trimmingCharacters(in: .whitespaces)
+            var k = corpo.index(after: igual)
+            guard k < corpo.endIndex else { break }
+            let aspas = corpo[k]
+            if aspas == "\"" || aspas == "'" {
+                k = corpo.index(after: k)
+                if let fim = corpo[k...].firstIndex(of: aspas) {
+                    d[nome] = String(corpo[k..<fim])
+                    i = corpo.index(after: fim)
+                    continue
+                }
+            }
+            i = corpo.index(after: igual)
+        }
+        return d
+    }
+
+    static func valor(_ texto: String, _ tag: String) -> String? {
+        guard let abre = texto.range(of: "<\(tag)") else { return nil }
+        guard let fecha = texto[abre.upperBound...].range(of: ">") else { return nil }
+        let inicioConteudo = fecha.upperBound
+        guard let fim = texto[inicioConteudo...].range(of: "</\(tag)>") else { return nil }
+        return String(texto[inicioConteudo..<fim.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func parse(_ dados: Data) throws -> MPD {
+        let texto = String(decoding: dados, as: UTF8.self)
+        let lista = tags(texto)
+
+        func primeiro(_ nome: String) -> Tag? { lista.first { $0.nome == nome } }
+
+        let mpdTag = primeiro("MPD")
+        let tipo = mpdTag?.atributos["type"] ?? "dynamic"
 
         var reps: [Representacao] = []
-        for r in try doc.nodes(forXPath: "//*[local-name()='Representation']") as? [XMLElement] ?? [] {
-            let id = attr(r, "id") ?? ""
-            let bw = Int(attr(r, "bandwidth") ?? "0") ?? 0
-            let w = Int(attr(r, "width") ?? "")
-            let h = Int(attr(r, "height") ?? "")
-            let pai = r.parent as? XMLElement
-            var t = attr(pai, "contentType") ?? ""
-            if t.isEmpty {
-                let mime = attr(pai, "mimeType") ?? ""
-                t = mime.contains("audio") ? "audio" : (mime.contains("text") ? "text" : "video")
+        var tipoAtual = "video"
+        for t in lista {
+            if t.nome == "AdaptationSet" {
+                let ct = t.atributos["contentType"] ?? ""
+                if !ct.isEmpty { tipoAtual = ct }
+                else if let mime = t.atributos["mimeType"] {
+                    tipoAtual = mime.contains("audio") ? "audio" : (mime.contains("text") ? "text" : "video")
+                }
             }
-            reps.append(Representacao(id: id, bandwidth: bw, largura: w, altura: h, tipo: t))
+            if t.nome == "Representation" {
+                reps.append(Representacao(id: t.atributos["id"] ?? "",
+                                          bandwidth: Int(t.atributos["bandwidth"] ?? "0") ?? 0,
+                                          largura: Int(t.atributos["width"] ?? ""),
+                                          altura: Int(t.atributos["height"] ?? ""),
+                                          tipo: tipoAtual))
+            }
         }
 
+        var segs: [Segmento] = []
+        let tmpl = primeiro("SegmentTemplate")
+        let escala = Int(tmpl?.atributos["timescale"] ?? "10000000") ?? 10_000_000
+        for t in lista where t.nome == "S" {
+            let inicio = Int(t.atributos["t"] ?? "0") ?? 0
+            let dur = Double(t.atributos["d"] ?? "0") ?? 0
+            segs.append(Segmento(t: inicio, d: dur / Double(escala)))
+        }
+
+        let base = valor(texto, "BaseURL")
+
         return MPD(tipo: tipo,
-                   duracao: duracaoIso(attr(raiz, "mediaPresentationDuration")),
-                   janelaAtras: duracaoIso(attr(raiz, "timeShiftBufferDepth")),
-                   atualizaCada: duracaoIso(attr(raiz, "minimumUpdatePeriod")) ?? 3,
+                   duracao: duracaoIso(mpdTag?.atributos["mediaPresentationDuration"]),
+                   janelaAtras: duracaoIso(mpdTag?.atributos["timeShiftBufferDepth"]),
+                   atualizaCada: duracaoIso(mpdTag?.atributos["minimumUpdatePeriod"]) ?? 3,
                    baseURL: base.flatMap { URL(string: $0) },
-                   template: media,
+                   template: tmpl?.atributos["media"],
                    timescale: escala,
                    representacoes: reps,
                    segmentos: segs)
@@ -84,7 +146,8 @@ public struct MPD {
     /// "PT2M0.120S" -> 120.12
     public static func duracaoIso(_ s: String?) -> Double? {
         guard let s = s, s.hasPrefix("PT") else { return nil }
-        var total = 0.0, num = ""
+        var total = 0.0
+        var num = ""
         for c in s.dropFirst(2) {
             if c.isNumber || c == "." { num.append(c); continue }
             guard let v = Double(num) else { num = ""; continue }
@@ -113,12 +176,21 @@ public struct MPD {
     public var audios: [Representacao] { representacoes.filter { $0.tipo == "audio" } }
 
     public var melhorVideo: Representacao? {
-        videos.max { ($0.altura ?? 0, $0.bandwidth) < ($1.altura ?? 0, $1.bandwidth) }
+        var melhor: Representacao?
+        for r in videos where r.tipo == "video" {
+            if melhor == nil { melhor = r; continue }
+            let altR = r.altura ?? 0, altM = melhor!.altura ?? 0
+            if altR > altM || (altR == altM && r.bandwidth > melhor!.bandwidth) { melhor = r }
+        }
+        return melhor
     }
 
-    /// Maior segmento conhecido (a borda do ao vivo sai daqui).
     public var ultimoTempo: Int? { segmentos.last?.t }
+
     public var duracaoSegmento: Double {
-        segmentos.isEmpty ? 6 : (segmentos.map { $0.d }.reduce(0, +) / Double(segmentos.count))
+        guard !segmentos.isEmpty else { return 6 }
+        var soma = 0.0
+        for s in segmentos { soma += s.d }
+        return soma / Double(segmentos.count)
     }
 }
