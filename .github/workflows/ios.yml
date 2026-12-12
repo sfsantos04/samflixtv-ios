@@ -12,21 +12,15 @@ jobs:
   testar:
     name: testes do nucleo
     runs-on: macos-14
-    defaults:
-      run:
-        working-directory: ios
     steps:
       - uses: actions/checkout@v4
       - name: swift test
-        run: swift test --parallel --enable-test-discovery || swift test
+        run: swift test
 
   build:
     name: build do app
     needs: testar
     runs-on: macos-14
-    defaults:
-      run:
-        working-directory: ios
     steps:
       - uses: actions/checkout@v4
       - name: xcodegen
@@ -35,15 +29,19 @@ jobs:
         run: |
           xcodebuild -project SamflixTV.xcodeproj -scheme SamflixTV \
             -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug build CODE_SIGNING_ALLOWED=NO | xcbeautify || true
+            -configuration Debug build CODE_SIGNING_ALLOWED=NO
       - name: arquivar para TestFlight
-        if: github.ref == 'refs/heads/main' && secrets.APP_STORE_KEY_ID != ''
+        if: github.ref == 'refs/heads/main'
         env:
           KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
           ISSUER: ${{ secrets.APP_STORE_ISSUER_ID }}
           KEY: ${{ secrets.APP_STORE_KEY }}
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "$KEY_ID" ]; then
+            echo "sem APP_STORE_KEY_ID: build validado, envio ignorado"
+            exit 0
+          fi
           mkdir -p ~/chaves
           echo "$KEY" | base64 -d > ~/chaves/AuthKey.p8
           xcodebuild -project SamflixTV.xcodeproj -scheme SamflixTV \

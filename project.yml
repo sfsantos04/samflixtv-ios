@@ -6,9 +6,7 @@ options:
     tvOS: "16.0"
   createIntermediateGroups: true
 
-packages:
-  SamflixCore:
-    path: .
+packages: {}
 
 targets:
   SamflixTV:
@@ -16,8 +14,7 @@ targets:
     platform: iOS
     sources:
       - path: App
-    dependencies:
-      - package: SamflixCore
+      - path: Sources/SamflixCore
     info:
       path: App/Info.plist
       properties:
@@ -40,8 +37,7 @@ targets:
     platform: tvOS
     sources:
       - path: App
-    dependencies:
-      - package: SamflixCore
+      - path: Sources/SamflixCore
     info:
       path: App/Info-tvOS.plist
       properties:
